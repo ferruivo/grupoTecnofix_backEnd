@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 ﻿using AutoMapper;
 using GrupoTecnofix_Api.Auth;
 using GrupoTecnofix_Api.BLL.Interfaces;
@@ -15,6 +16,8 @@ using Microsoft.OpenApi.Models;
 using QuestPDF;
 using QuestPDF.Infrastructure;
 using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using AuthService = GrupoTecnofix_Api.Auth.AuthService;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -22,7 +25,10 @@ var builder = WebApplication.CreateBuilder(args);
 // QuestPDF license configuration to avoid runtime exception
 QuestPDF.Settings.License = LicenseType.Community;
 
-builder.Services.AddControllers();
+// GET /api/notas-fiscais/{id} devolve a entidade com navegações (nota -> eventos -> nota): sem isso a
+// serialização falha com "object cycle" assim que a nota tem eventos.
+builder.Services.AddControllers()
+    .AddJsonOptions(o => o.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles);
 
 //builder.Services.AddDbContext<AppDbContext>(options =>
 //    options.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
@@ -106,6 +112,10 @@ builder.Services.AddScoped<IUsuariosRepository, UsuariosRepository>();
 builder.Services.AddScoped<IUsuariosService, UsuariosService>();
 builder.Services.AddScoped<ITransportadorasRepository, TransportadorasRepository>();
 builder.Services.AddScoped<ITransportadorasService, TransportadorasService>();
+builder.Services.AddScoped<IDashboardRepository, DashboardRepository>();
+builder.Services.AddScoped<IDashboardService, DashboardService>();
+builder.Services.AddScoped<IRelatoriosRepository, RelatoriosRepository>();
+builder.Services.AddScoped<IRelatoriosService, RelatoriosService>();
 builder.Services.AddScoped<IVendedoresRepository, VendedoresRepository>();
 builder.Services.AddScoped<IVendedoresService, VendedoresService>();
 builder.Services.AddScoped<IMunicipiosRepository, MunicipiosRepository>();
@@ -144,6 +154,9 @@ builder.Services.AddScoped<IProdutosEspecificacoesService, ProdutosEspecificacoe
 builder.Services.AddScoped<ILotesInspecoesRepository, LotesInspecoesRepository>();
 builder.Services.AddScoped<ILotesInspecoesService, LotesInspecoesService>();
 builder.Services.AddScoped<ILiberacaoPedidoService, LiberacaoPedidoService>();
+builder.Services.AddScoped<ILiberacaoLoteRepository, LiberacaoLoteRepository>();
+builder.Services.AddScoped<ISeparacaoRepository, SeparacaoRepository>();
+builder.Services.AddScoped<ISeparacaoService, SeparacaoService>();
 builder.Services.AddScoped<IParametroVendaService, ParametroVendaService>();
 builder.Services.AddScoped<IAlocacaoMaterialsService, AlocacaoMaterialsService>();
 builder.Services.AddScoped<IAlocacaoMaterialsRepository, AlocacaoMaterialsRepository>();
@@ -152,9 +165,35 @@ builder.Services.AddScoped<INotaFiscalService, NotaFiscalService>();
 builder.Services.AddScoped<INotaFiscalCalculoService, NotaFiscalCalculoService>();
 builder.Services.AddScoped<INotaFiscalPreviewService, NotaFiscalPreviewService>();
 builder.Services.AddScoped<INotaFiscalPreviewRepository, NotaFiscalPreviewRepository>();
+builder.Services.AddScoped<ITributacaoRepository, TributacaoRepository>();
+builder.Services.AddScoped<ITributacaoService, TributacaoService>();
 builder.Services.AddScoped<INotaFiscalPreviewService, NotaFiscalPreviewService>();
 builder.Services.AddScoped<ICfopRepository, CfopRepository>();
 builder.Services.AddScoped<ICfopService, CfopService>();
+builder.Services.AddScoped<IConfiguracaoSmtpRepository, ConfiguracaoSmtpRepository>();
+builder.Services.AddScoped<IConfiguracaoSmtpService, ConfiguracaoSmtpService>();
+builder.Services.AddScoped<IEmailService, EmailService>();
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
+
+// Data Protection: chaves persistidas em disco (pasta "keys/" do app) para sobreviver a reinício
+builder.Services.AddDataProtection()
+    .SetApplicationName("GrupoTecnofix_Api")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "keys")));
+
+// Rate limit: esqueci-senha, 5 solicitações por IP a cada 15 min
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("esqueci-senha", http =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(15),
+                QueueLimit = 0
+            }));
+});
 // ===================== AutoMapper =====================
 builder.Services.AddAutoMapper(cfg =>
 {
@@ -254,6 +293,18 @@ app.UseExceptionHandler(appError =>
             });
             return;
         }
+        if (exception is UnprocessableEntityException)
+        {
+            context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+            await context.Response.WriteAsJsonAsync(new { message = exception.Message });
+            return;
+        }
+        if (exception is BadRequestException)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { message = exception.Message });
+            return;
+        }
         if (exception is KeyNotFoundException)
         {
             context.Response.StatusCode = StatusCodes.Status204NoContent;
@@ -276,6 +327,7 @@ app.UseHttpsRedirection();
 
 app.UseCors("CorsDev");
 
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

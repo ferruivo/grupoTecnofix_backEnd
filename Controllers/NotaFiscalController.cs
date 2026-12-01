@@ -2,6 +2,7 @@
 using GrupoTecnofix_Api.Dtos.NotaFiscal;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using GrupoTecnofix_Api.Utils;
 
 namespace GrupoTecnofix_Api.Controllers
 {
@@ -128,6 +129,22 @@ namespace GrupoTecnofix_Api.Controllers
             return Ok(new { message, status });
         }
 
+        [HttpGet("sefaz/status")]
+        [Authorize(Policy = "notafiscal.read")]
+        public async Task<IActionResult> GetStatusSefaz(CancellationToken ct)
+        {
+            var result = await _service.ObterStatusSefazAsync(ct);
+            return Ok(result);
+        }
+
+        [HttpPost("{idNotaFiscal:long}/atualizar-situacao")]
+        [Authorize(Policy = "notafiscal.update")]
+        public async Task<IActionResult> AtualizarSituacao(long idNotaFiscal, CancellationToken ct)
+        {
+            var result = await _service.AtualizarSituacaoAsync(idNotaFiscal, ct);
+            return Ok(result);
+        }
+
         [HttpPost("importar-itens-preview")]
         [Authorize(Policy = "notafiscal.create")]
         [Consumes("multipart/form-data")]
@@ -145,7 +162,7 @@ namespace GrupoTecnofix_Api.Controllers
             if (nota == null || string.IsNullOrEmpty(nota.IdNfe))
                 return NotFound("Nota fiscal não encontrada ou sem IdNfe.");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
 
             var client = _httpClientFactory.CreateClient("AcbrApi");
             var xml = await client.GetStringAsync($"api/nfe/{empresaKey}/{nota.IdNfe}/xml", ct);
@@ -160,7 +177,7 @@ namespace GrupoTecnofix_Api.Controllers
             if (nota == null || string.IsNullOrEmpty(nota.IdNfe))
                 return NotFound("Nota fiscal não encontrada ou sem IdNfe.");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
 
             var client = _httpClientFactory.CreateClient("AcbrApi");
             var pdfBytes = await client.GetByteArrayAsync($"api/nfe/{empresaKey}/{nota.IdNfe}/pdf", ct);
@@ -175,7 +192,7 @@ namespace GrupoTecnofix_Api.Controllers
             if (nota == null || string.IsNullOrEmpty(nota.IdNfe))
                 return NotFound("Nota fiscal não encontrada ou sem IdNfe.");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
 
             var client = _httpClientFactory.CreateClient("AcbrApi");
             var pdfBytes = await client.GetByteArrayAsync($"api/nfe/{empresaKey}/{nota.IdNfe}/cancelamento/pdf", ct);

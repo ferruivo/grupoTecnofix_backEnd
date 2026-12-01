@@ -10,17 +10,17 @@ namespace GrupoTecnofix_Api.BLL.Services
     public class LiberacaoPedidoService : ILiberacaoPedidoService
     {
         private readonly IPedidoVendaRepository _repo;
-        private readonly IRecebimentoRepository _recebimentoRepo;
         private readonly ICurrentUserService _currentUser;
+        private readonly ILiberacaoLoteRepository _loteRepo;
 
         public LiberacaoPedidoService(
             IPedidoVendaRepository repo,
-            IRecebimentoRepository recebimentoRepo,
-            ICurrentUserService currentUser)
+            ICurrentUserService currentUser,
+            ILiberacaoLoteRepository loteRepo)
         {
             _repo = repo;
-            _recebimentoRepo = recebimentoRepo;
             _currentUser = currentUser;
+            _loteRepo = loteRepo;
         }
 
         public async Task<PagedResult<PedidoVendaPendenteItemDto>> GetPendentesLiberacaoAsync(
@@ -39,46 +39,35 @@ namespace GrupoTecnofix_Api.BLL.Services
             return await _repo.GetPendentesLiberacaoAsync(idCliente, page, pageSize, ct);
         }
 
-        public async Task<List<LoteDisponivelDto>> GetLotesDisponiveisAsync(
-            int idProduto,
-            CancellationToken ct)
+        public async Task<List<LoteDisponivelDto>> GetLotesDisponiveisAsync(int idProduto, int? idCliente, CancellationToken ct)
         {
             if (idProduto <= 0)
                 throw new ArgumentException("Produto inválido.");
 
-            return await _recebimentoRepo.GetLotesDisponiveisAsync(idProduto, ct);
+            if (idCliente.HasValue && idCliente.Value <= 0)
+                throw new ArgumentException("Cliente inválido.");
+
+            return await _loteRepo.GetLotesDisponiveisAsync(idProduto, idCliente, ct);
         }
 
         public async Task<LiberarPendenteResponseDto> LiberarPendenteAsync(LiberarPendenteRequestDto dto,CancellationToken ct)
         {
             if (dto is null)
-                throw new ArgumentException("Dados da liberação não informados.");
+                throw new InvalidOperationException("Dados da liberação não informados.");
 
             if (dto.IdPedidoVenda <= 0)
-                throw new ArgumentException("Pedido de venda inválido.");
+                throw new InvalidOperationException("Pedido de venda inválido.");
 
             if (dto.Item <= 0)
-                throw new ArgumentException("Item inválido.");
+                throw new InvalidOperationException("Item inválido.");
 
             if (dto.IdProduto <= 0)
-                throw new ArgumentException("Produto inválido.");
+                throw new InvalidOperationException("Produto inválido.");
 
             if (dto.Alocacoes is null || dto.Alocacoes.Count == 0)
-                throw new ArgumentException("Informe ao menos uma alocação.");
+                throw new InvalidOperationException("Informe ao menos um lote.");
 
-            if (dto.Alocacoes.Any(x => x.IdLote <= 0 || x.Quantidade <= 0))
-                throw new ArgumentException("Todas as alocações devem possuir lote e quantidade maior que zero.");
-
-            dto.Alocacoes = dto.Alocacoes
-                .GroupBy(x => x.IdLote)
-                .Select(g => new LiberarPendenteAlocacaoRequestDto
-                {
-                    IdLote = g.Key,
-                    Quantidade = g.Sum(x => x.Quantidade)
-                })
-                .ToList();
-
-            return await _repo.LiberarPendenteAsync(dto,_currentUser.GetUsuarioLogadoId(),ct);
+            return await _loteRepo.LiberarAsync(dto, _currentUser.GetUsuarioLogadoId().ToString(), ct);
         }
 
         public async Task<List<LiberacaoAlocacoesDto>> GetAlocacoesLiberadasAsync(
@@ -97,26 +86,26 @@ namespace GrupoTecnofix_Api.BLL.Services
             CancellationToken ct)
         {
             if (dto is null)
-                throw new ArgumentException("Dados do estorno não informados.");
+                throw new InvalidOperationException("Dados do estorno não informados.");
 
             if (dto.IdPedidoVenda <= 0)
-                throw new ArgumentException("Pedido de venda inválido.");
+                throw new InvalidOperationException("Pedido de venda inválido.");
 
             if (dto.Item <= 0)
-                throw new ArgumentException("Item inválido.");
+                throw new InvalidOperationException("Item inválido.");
 
             if (dto.IdLote <= 0)
-                throw new ArgumentException("Lote inválido.");
+                throw new InvalidOperationException("Lote inválido.");
 
             if (dto.Quantidade.HasValue && dto.Quantidade.Value <= 0)
-                throw new ArgumentException("A quantidade deve ser maior que zero.");
+                throw new InvalidOperationException("A quantidade deve ser maior que zero.");
 
-            return await _repo.EstornarLiberacaoAsync(dto, ct);
+            return await _loteRepo.EstornarAsync(dto, ct);
         }
 
-        public Task<ExpedicaoConsumoLoteDto> GetExpedicaoConsumoLoteAsync(int idCliente, CancellationToken ct)
+        public Task<ExpedicaoConsumoLoteDto?> GetExpedicaoConsumoLoteAsync(int idCliente, bool separado, CancellationToken ct)
         {
-            return _repo.GetExpedicaoConsumoLoteAsync(idCliente, ct);
+            return _repo.GetExpedicaoConsumoLoteAsync(idCliente, separado ? ConsumoLoteStatus.Separado : ConsumoLoteStatus.Liberado, ct);
         }
     }
 }

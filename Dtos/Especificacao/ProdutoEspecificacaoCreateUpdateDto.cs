@@ -1,12 +1,18 @@
+using System.Text.Json.Serialization;
+using GrupoTecnofix_Api.Utils;
+
 namespace GrupoTecnofix_Api.Dtos.Especificacao
 {
     public class ProdutoEspecificacaoCreateUpdateDto
     {
         public int IdEspecificacao { get; set; }
 
-        public string? Minimo { get; set; }
-        public string? Maximo { get; set; }
-        public string? Aproximado { get; set; }
+        [JsonConverter(typeof(DecimalFlexivelJsonConverter))]
+        public decimal? Minimo { get; set; }
+        [JsonConverter(typeof(DecimalFlexivelJsonConverter))]
+        public decimal? Maximo { get; set; }
+        [JsonConverter(typeof(DecimalFlexivelJsonConverter))]
+        public decimal? Aproximado { get; set; }
         public string? Observacao { get; set; }
     }
 }

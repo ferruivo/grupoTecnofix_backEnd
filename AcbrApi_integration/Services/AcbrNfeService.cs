@@ -11,6 +11,14 @@ namespace AcbrApi_integration.Services
 {
     public class AcbrNfeService : IAcbrNfeService
     {
+        private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
+
+        private static readonly JsonSerializerOptions WriteOptions = new()
+        {
+            PropertyNamingPolicy = null,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        };
+
         private readonly HttpClient _httpClient;
         private readonly IAcbrAuthService _authService;
         private readonly AcbrApiOptions _options;
@@ -25,12 +33,16 @@ namespace AcbrApi_integration.Services
             _options = options.Value;
         }
 
-        private void SetEmpresaBaseAddress(string empresaKey)
+        // Resolve a URL absoluta por empresa. Não altera o BaseAddress do HttpClient injetado,
+        // que é compartilhado entre requisições concorrentes e empresas diferentes.
+        private Uri ResolveUri(string empresaKey, string relativeUrl)
         {
             if (!_options.Empresas.TryGetValue(empresaKey, out var empresa))
-                throw new Exception($"Empresa '{empresaKey}' não encontrada no appsettings.");
+                throw new AcbrApiException(
+                    StatusCodes.Status400BadRequest,
+                    $"Empresa '{empresaKey}' não encontrada no appsettings.");
 
-            _httpClient.BaseAddress = new Uri(empresa.ApiBaseUrl);
+            return new Uri(new Uri(empresa.ApiBaseUrl), relativeUrl);
         }
 
         public async Task<byte[]> ObterPreviaPdfAsync(
@@ -43,10 +55,6 @@ namespace AcbrApi_integration.Services
             bool canhoto = true,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
-            var token = await _authService.GetAccessTokenAsync(empresaKey, cancellationToken);
-
             var url = QueryHelpers.AddQueryString("/nfe/previa/pdf", new Dictionary<string, string?>
             {
                 ["logotipo"] = logotipo.ToString().ToLower(),
@@ -64,15 +72,15 @@ namespace AcbrApi_integration.Services
                 "*/*",
                 cancellationToken);
 
-            var pdfBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
+            using (response)
             {
-                var erro = System.Text.Encoding.UTF8.GetString(pdfBytes);
-                throw new Exception($"Erro ao gerar pré-visualização do PDF da NFe. Status: {(int)response.StatusCode}. Retorno: {erro}");
-            }
+                var pdfBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
 
-            return pdfBytes;
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao gerar pré-visualização do PDF da NFe", System.Text.Encoding.UTF8.GetString(pdfBytes));
+
+                return pdfBytes;
+            }
         }
 
         public async Task<EmitirNfeResponse> EmitirNfeAsync(
@@ -80,8 +88,6 @@ namespace AcbrApi_integration.Services
             EmitirNfeRequest request,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendJsonWithRetryAsync(
                 empresaKey,
                 HttpMethod.Post,
@@ -90,68 +96,31 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-
-            // Do not throw for non-success here. Return a structured EmitirNfeResponse
-            var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-
-            if (response.IsSuccessStatusCode)
+            using (response)
             {
-                try
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                var httpStatus = (int)response.StatusCode;
+
+                // Sucesso HTTP: devolve o objeto da NFE API (a rejeição da SEFAZ vem no corpo, em "status").
+                if (response.IsSuccessStatusCode)
                 {
-                    var ok = JsonSerializer.Deserialize<EmitirNfeResponse>(responseBody, jsonOptions);
-                    if (ok != null)
-                        return ok;
-                }
-                catch
-                {
-                    // fallthrough and return raw content in DadosExtras
+                    var ok = TryDeserialize<EmitirNfeResponse>(responseBody)
+                             ?? new EmitirNfeResponse
+                             {
+                                 DadosExtras = new Dictionary<string, object> { ["raw"] = responseBody }
+                             };
+
+                    ok.HttpStatus = httpStatus;
+                    ok.IsError = false;
+                    return ok;
                 }
 
+                // Falha HTTP: o status real é repassado pelo controller (não mais 200 com erro no corpo).
                 return new EmitirNfeResponse
                 {
-                    DadosExtras = new Dictionary<string, object>
-                    {
-                        ["http_status"] = (int)response.StatusCode,
-                        ["raw"] = responseBody
-                    }
-                };
-            }
-
-            // Non-success: attempt to extract error object and return inside DadosExtras
-            try
-            {
-                var extras = new Dictionary<string, object>
-                {
-                    ["http_status"] = (int)response.StatusCode,
-                    ["raw"] = responseBody
-                };
-
-                using var doc = JsonDocument.Parse(responseBody);
-                var root = doc.RootElement;
-                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var err))
-                {
-                    extras["error"] = JsonSerializer.Deserialize<object>(err.GetRawText(), jsonOptions) ?? err.GetRawText();
-                }
-                else
-                {
-                    extras["error"] = JsonSerializer.Deserialize<object>(responseBody, jsonOptions) ?? responseBody;
-                }
-
-                return new EmitirNfeResponse
-                {
-                    DadosExtras = extras
-                };
-            }
-            catch
-            {
-                return new EmitirNfeResponse
-                {
-                    DadosExtras = new Dictionary<string, object>
-                    {
-                        ["http_status"] = (int)response.StatusCode,
-                        ["raw"] = responseBody
-                    }
+                    HttpStatus = httpStatus,
+                    IsError = true,
+                    DadosExtras = BuildErrorExtras(response, responseBody)
                 };
             }
         }
@@ -161,8 +130,6 @@ namespace AcbrApi_integration.Services
             string idNfe,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendWithRetryAsync(
                 empresaKey,
                 HttpMethod.Get,
@@ -170,12 +137,15 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao consultar NFe. Status: {(int)response.StatusCode}. Retorno: {responseBody}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao consultar NFe", responseBody);
 
-            return DeserializeOrThrow<NfeItemResponse>(responseBody, "Resposta inválida da ACBr API.");
+                return DeserializeOrThrow<NfeItemResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
         }
 
         public async Task<ListarNfeResponse> ListarNfeAsync(
@@ -183,8 +153,6 @@ namespace AcbrApi_integration.Services
             ListarNfeRequest filtro,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var queryParams = new Dictionary<string, string?>
             {
                 ["$top"] = filtro.Top.ToString(),
@@ -203,12 +171,15 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao listar NFe. Status: {(int)response.StatusCode}. Retorno: {responseBody}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao listar NFe", responseBody);
 
-            return DeserializeOrThrow<ListarNfeResponse>(responseBody, "Resposta inválida da ACBr API.");
+                return DeserializeOrThrow<ListarNfeResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
         }
 
         public async Task<byte[]> ObterPdfAsync(
@@ -221,8 +192,6 @@ namespace AcbrApi_integration.Services
             bool canhoto = true,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var url = QueryHelpers.AddQueryString($"/nfe/{idNfe}/pdf", new Dictionary<string, string?>
             {
                 ["logotipo"] = logotipo.ToString().ToLower(),
@@ -239,15 +208,15 @@ namespace AcbrApi_integration.Services
                 "*/*",
                 cancellationToken);
 
-            var content = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
+            using (response)
             {
-                var erro = System.Text.Encoding.UTF8.GetString(content);
-                throw new Exception($"Erro ao obter PDF da NFe. Status: {(int)response.StatusCode}. Retorno: {erro}");
-            }
+                var content = await response.Content.ReadAsByteArrayAsync(cancellationToken);
 
-            return content;
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao obter PDF da NFe", System.Text.Encoding.UTF8.GetString(content));
+
+                return content;
+            }
         }
 
         public async Task<string> ObterXmlAsync(
@@ -255,8 +224,6 @@ namespace AcbrApi_integration.Services
             string idNfe,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendWithRetryAsync(
                 empresaKey,
                 HttpMethod.Get,
@@ -264,12 +231,15 @@ namespace AcbrApi_integration.Services
                 "*/*",
                 cancellationToken);
 
-            var xml = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var xml = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao obter XML da NFe. Status: {(int)response.StatusCode}. Retorno: {xml}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao obter XML da NFe", xml);
 
-            return xml;
+                return xml;
+            }
         }
 
         public async Task<CartaCorrecaoResponse> CartaCorrecaoAsync(
@@ -278,8 +248,6 @@ namespace AcbrApi_integration.Services
             CartaCorrecaoRequest request,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendJsonWithRetryAsync(
                 empresaKey,
                 HttpMethod.Post,
@@ -288,12 +256,15 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao emitir Carta de Correção. Status: {(int)response.StatusCode}. Retorno: {responseBody}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao emitir Carta de Correção", responseBody);
 
-            return DeserializeOrThrow<CartaCorrecaoResponse>(responseBody, "Resposta inválida da ACBr API.");
+                return DeserializeOrThrow<CartaCorrecaoResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
         }
 
         public async Task<CartaCorrecaoResponse> ObterCartaCorrecaoAsync(
@@ -301,8 +272,6 @@ namespace AcbrApi_integration.Services
             string idNfe,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendWithRetryAsync(
                 empresaKey,
                 HttpMethod.Get,
@@ -310,12 +279,15 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao obter Carta de Correção. Status: {(int)response.StatusCode}. Retorno: {responseBody}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao obter Carta de Correção", responseBody);
 
-            return DeserializeOrThrow<CartaCorrecaoResponse>(responseBody, "Resposta inválida da ACBr API.");
+                return DeserializeOrThrow<CartaCorrecaoResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
         }
 
         public async Task<byte[]> ObterCartaCorrecaoPdfAsync(
@@ -323,8 +295,6 @@ namespace AcbrApi_integration.Services
             string idNfe,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendWithRetryAsync(
                 empresaKey,
                 HttpMethod.Get,
@@ -332,15 +302,15 @@ namespace AcbrApi_integration.Services
                 "*/*",
                 cancellationToken);
 
-            var pdfBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
+            using (response)
             {
-                var erro = System.Text.Encoding.UTF8.GetString(pdfBytes);
-                throw new Exception($"Erro ao obter PDF da Carta de Correção. Status: {(int)response.StatusCode}. Retorno: {erro}");
-            }
+                var pdfBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
 
-            return pdfBytes;
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao obter PDF da Carta de Correção", System.Text.Encoding.UTF8.GetString(pdfBytes));
+
+                return pdfBytes;
+            }
         }
 
         public async Task<CancelamentoNfeResponse> CancelarNfeAsync(
@@ -349,8 +319,6 @@ namespace AcbrApi_integration.Services
             CancelamentoNfeRequest request,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendJsonWithRetryAsync(
                 empresaKey,
                 HttpMethod.Post,
@@ -359,66 +327,29 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-
-            if (response.IsSuccessStatusCode)
+            using (response)
             {
-                try
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                var httpStatus = (int)response.StatusCode;
+
+                if (response.IsSuccessStatusCode)
                 {
-                    var ok = JsonSerializer.Deserialize<CancelamentoNfeResponse>(responseBody, jsonOptions);
-                    if (ok != null)
-                        return ok;
-                }
-                catch
-                {
-                    // fallthrough and return raw content in DadosExtras
+                    var ok = TryDeserialize<CancelamentoNfeResponse>(responseBody)
+                             ?? new CancelamentoNfeResponse
+                             {
+                                 DadosExtras = new Dictionary<string, object> { ["raw"] = responseBody }
+                             };
+
+                    ok.HttpStatus = httpStatus;
+                    ok.IsError = false;
+                    return ok;
                 }
 
                 return new CancelamentoNfeResponse
                 {
-                    DadosExtras = new Dictionary<string, object>
-                    {
-                        ["http_status"] = (int)response.StatusCode,
-                        ["raw"] = responseBody
-                    }
-                };
-            }
-
-            // Non-success: attempt to extract error object and return inside DadosExtras
-            try
-            {
-                var extras = new Dictionary<string, object>
-                {
-                    ["http_status"] = (int)response.StatusCode,
-                    ["raw"] = responseBody
-                };
-
-                using var doc = JsonDocument.Parse(responseBody);
-                var root = doc.RootElement;
-                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var err))
-                {
-                    extras["error"] = JsonSerializer.Deserialize<object>(err.GetRawText(), jsonOptions) ?? err.GetRawText();
-                }
-                else
-                {
-                    extras["error"] = JsonSerializer.Deserialize<object>(responseBody, jsonOptions) ?? responseBody;
-                }
-
-                return new CancelamentoNfeResponse
-                {
-                    DadosExtras = extras
-                };
-            }
-            catch
-            {
-                return new CancelamentoNfeResponse
-                {
-                    DadosExtras = new Dictionary<string, object>
-                    {
-                        ["http_status"] = (int)response.StatusCode,
-                        ["raw"] = responseBody
-                    }
+                    HttpStatus = httpStatus,
+                    IsError = true,
+                    DadosExtras = BuildErrorExtras(response, responseBody)
                 };
             }
         }
@@ -428,8 +359,6 @@ namespace AcbrApi_integration.Services
             string idNfe,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendWithRetryAsync(
                 empresaKey,
                 HttpMethod.Get,
@@ -437,12 +366,15 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao obter cancelamento da NFe. Status: {(int)response.StatusCode}. Retorno: {responseBody}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao obter cancelamento da NFe", responseBody);
 
-            return DeserializeOrThrow<CancelamentoNfeResponse>(responseBody, "Resposta inválida da ACBr API.");
+                return DeserializeOrThrow<CancelamentoNfeResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
         }
 
         public async Task<byte[]> ObterCancelamentoPdfAsync(
@@ -450,8 +382,6 @@ namespace AcbrApi_integration.Services
             string idNfe,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var response = await SendWithRetryAsync(
                 empresaKey,
                 HttpMethod.Get,
@@ -459,15 +389,15 @@ namespace AcbrApi_integration.Services
                 "*/*",
                 cancellationToken);
 
-            var pdfBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
+            using (response)
             {
-                var erro = System.Text.Encoding.UTF8.GetString(pdfBytes);
-                throw new Exception($"Erro ao obter PDF do cancelamento. Status: {(int)response.StatusCode}. Retorno: {erro}");
-            }
+                var pdfBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
 
-            return pdfBytes;
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao obter PDF do cancelamento", System.Text.Encoding.UTF8.GetString(pdfBytes));
+
+                return pdfBytes;
+            }
         }
 
         public async Task<ListarEventosNfeResponse> ListarEventosNfeAsync(
@@ -475,8 +405,6 @@ namespace AcbrApi_integration.Services
             ListarEventosNfeRequest filtro,
             CancellationToken cancellationToken = default)
         {
-            SetEmpresaBaseAddress(empresaKey);
-
             var queryParams = new Dictionary<string, string?>
             {
                 ["$top"] = filtro.Top.ToString(),
@@ -494,104 +422,187 @@ namespace AcbrApi_integration.Services
                 "application/json",
                 cancellationToken);
 
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Erro ao listar eventos da NFe. Status: {(int)response.StatusCode}. Retorno: {responseBody}");
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao listar eventos da NFe", responseBody);
 
-            return DeserializeOrThrow<ListarEventosNfeResponse>(responseBody, "Resposta inválida da ACBr API.");
+                return DeserializeOrThrow<ListarEventosNfeResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
         }
 
-        private async Task<HttpResponseMessage> SendWithRetryAsync(
+        public async Task<SefazStatusResponse> ObterStatusSefazAsync(
+            string empresaKey,
+            string cpfCnpj,
+            string? autorizador = null,
+            CancellationToken cancellationToken = default)
+        {
+            var queryParams = new Dictionary<string, string?>
+            {
+                ["cpf_cnpj"] = cpfCnpj,
+                ["autorizador"] = string.IsNullOrWhiteSpace(autorizador) ? null : autorizador
+            };
+
+            var url = QueryHelpers.AddQueryString("/nfe/sefaz/status", queryParams);
+
+            var response = await SendWithRetryAsync(
+                empresaKey,
+                HttpMethod.Get,
+                url,
+                "application/json",
+                cancellationToken);
+
+            using (response)
+            {
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+                if (!response.IsSuccessStatusCode)
+                    throw ErroAcbr(response, "Erro ao consultar status da SEFAZ", responseBody);
+
+                return DeserializeOrThrow<SefazStatusResponse>(responseBody, "Resposta inválida da NFE API.");
+            }
+        }
+
+        private Task<HttpResponseMessage> SendWithRetryAsync(
             string empresaKey,
             HttpMethod method,
             string url,
             string accept,
             CancellationToken cancellationToken)
-        {
-            var token = await _authService.GetAccessTokenAsync(empresaKey, cancellationToken);
+            => SendCoreAsync(empresaKey, method, url, accept, null, cancellationToken);
 
-            using var request = new HttpRequestMessage(method, url);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-            var response = await _httpClient.SendAsync(request, cancellationToken);
-
-            if (response.StatusCode != HttpStatusCode.Unauthorized)
-                return response;
-
-            response.Dispose();
-
-            token = await _authService.AuthenticateAsync(empresaKey, cancellationToken)
-                .ContinueWith(t => t.Result.AccessToken, cancellationToken);
-
-            using var retryRequest = new HttpRequestMessage(method, url);
-            retryRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-            retryRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-            return await _httpClient.SendAsync(retryRequest, cancellationToken);
-        }
-
-        private async Task<HttpResponseMessage> SendJsonWithRetryAsync<TRequest>(
+        private Task<HttpResponseMessage> SendJsonWithRetryAsync<TRequest>(
             string empresaKey,
             HttpMethod method,
             string url,
             TRequest body,
             string accept,
             CancellationToken cancellationToken)
+            => SendCoreAsync(empresaKey, method, url, accept, () => JsonContent.Create(body, options: WriteOptions), cancellationToken);
+
+        // Envia a requisição; em 401 renova o token UMA vez (forçando nova autenticação, pois o token
+        // em cache foi rejeitado) e reenvia. Não há outra retentativa: POST de emissão nunca é repetido às cegas.
+        private async Task<HttpResponseMessage> SendCoreAsync(
+            string empresaKey,
+            HttpMethod method,
+            string url,
+            string accept,
+            Func<HttpContent>? contentFactory,
+            CancellationToken cancellationToken)
         {
+            var uri = ResolveUri(empresaKey, url);
             var token = await _authService.GetAccessTokenAsync(empresaKey, cancellationToken);
 
-            using var request = new HttpRequestMessage(method, url);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-
-            request.Content = JsonContent.Create(
-                body,
-                options: new JsonSerializerOptions
-                {
-                    PropertyNamingPolicy = null,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
-
-            var response = await _httpClient.SendAsync(request, cancellationToken);
+            var response = await SendOnceAsync(method, uri, accept, token, contentFactory, cancellationToken);
 
             if (response.StatusCode != HttpStatusCode.Unauthorized)
                 return response;
 
             response.Dispose();
 
-            token = await _authService.AuthenticateAsync(empresaKey, cancellationToken)
-                .ContinueWith(t => t.Result.AccessToken, cancellationToken);
+            var novoToken = await _authService.AuthenticateAsync(empresaKey, cancellationToken, forceRefresh: true);
 
-            using var retryRequest = new HttpRequestMessage(method, url);
-            retryRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-            retryRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return await SendOnceAsync(method, uri, accept, novoToken.AccessToken, contentFactory, cancellationToken);
+        }
 
-            retryRequest.Content = JsonContent.Create(
-                body,
-                options: new JsonSerializerOptions
-                {
-                    PropertyNamingPolicy = null,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
+        private async Task<HttpResponseMessage> SendOnceAsync(
+            HttpMethod method,
+            Uri uri,
+            string accept,
+            string token,
+            Func<HttpContent>? contentFactory,
+            CancellationToken cancellationToken)
+        {
+            // Uma HttpRequestMessage só pode ser enviada uma vez: cada tentativa monta a sua.
+            using var request = new HttpRequestMessage(method, uri);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-            return await _httpClient.SendAsync(retryRequest, cancellationToken);
+            if (contentFactory != null)
+                request.Content = contentFactory();
+
+            return await _httpClient.SendAsync(request, cancellationToken);
+        }
+
+        private static AcbrApiException ErroAcbr(HttpResponseMessage response, string mensagem, string? body)
+        {
+            var status = (int)response.StatusCode;
+            return new AcbrApiException(status, $"{mensagem}. Status: {status}.", body, GetRetryAfterSeconds(response));
+        }
+
+        private static int? GetRetryAfterSeconds(HttpResponseMessage response)
+        {
+            // 429: a doc pede para respeitar Retry-After / X-Retry-In
+            if (response.Headers.RetryAfter?.Delta is { } delta)
+                return (int)Math.Ceiling(delta.TotalSeconds);
+
+            if (response.Headers.TryGetValues("X-Retry-In", out var values)
+                && double.TryParse(values.FirstOrDefault(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var seconds))
+                return (int)Math.Ceiling(seconds);
+
+            return null;
+        }
+
+        // Mantém o formato lido por NotaFiscalService: "raw" + "error" (flatten via JsonExtensionData).
+        private static Dictionary<string, object> BuildErrorExtras(HttpResponseMessage response, string responseBody)
+        {
+            var extras = new Dictionary<string, object> { ["raw"] = responseBody };
+
+            var retryAfter = GetRetryAfterSeconds(response);
+            if (retryAfter.HasValue)
+                extras["retry_after"] = retryAfter.Value;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(responseBody);
+                var root = doc.RootElement;
+                var errorElement = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var err)
+                    ? err
+                    : root;
+
+                extras["error"] = JsonSerializer.Deserialize<object>(errorElement.GetRawText(), ReadOptions)
+                                  ?? errorElement.GetRawText();
+            }
+            catch (JsonException)
+            {
+                extras["error"] = responseBody;
+            }
+
+            return extras;
+        }
+
+        private static T? TryDeserialize<T>(string json) where T : class
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<T>(json, ReadOptions);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         private static T DeserializeOrThrow<T>(
             string json,
             string errorMessage)
         {
-            var result = JsonSerializer.Deserialize<T>(
-                json,
-                new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
+            T? result;
+
+            try
+            {
+                result = JsonSerializer.Deserialize<T>(json, ReadOptions);
+            }
+            catch (JsonException)
+            {
+                throw new AcbrApiException(StatusCodes.Status502BadGateway, errorMessage, json);
+            }
 
             if (result == null)
-                throw new Exception(errorMessage);
+                throw new AcbrApiException(StatusCodes.Status502BadGateway, errorMessage, json);
 
             return result;
         }

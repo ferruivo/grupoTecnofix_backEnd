@@ -38,14 +38,35 @@ namespace AcbrApi_integration.Controllers
         [HttpPost("{empresaKey}/emitir")]
         public async Task<IActionResult> EmitirNfe(string empresaKey,[FromBody] EmitirNfeRequest request,CancellationToken cancellationToken)
         {
+            // A referência identifica a nota entre tentativas (idempotência). Quem chama (ERP) deve
+            // enviá-la estável; gerar uma nova a cada chamada (ex.: baseada em relógio) permitiria duplicar a emissão.
             if (string.IsNullOrWhiteSpace(request.Referencia))
             {
-                request.Referencia = $"NFE-{DateTime.Now:yyyyMMddHHmmssfff}";
+                return BadRequest(new { message = "A referência (referencia) da NF-e é obrigatória e deve ser estável entre tentativas." });
             }
 
             var response = await _acbrNfeService.EmitirNfeAsync(
                 empresaKey,
                 request,
+                cancellationToken);
+
+            // Repassa o status HTTP real da NFE API (antes: 200 com o erro dentro do corpo).
+            return StatusCode(response.HttpStatus ?? StatusCodes.Status200OK, response);
+        }
+
+        // Rota literal: tem precedência sobre "{empresaKey}/{idNfe}" no roteamento.
+        [HttpGet("{empresaKey}/sefaz/status")]
+        public async Task<IActionResult> ObterStatusSefaz(string empresaKey,[FromQuery] string cpfCnpj,[FromQuery] string? autorizador,CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(cpfCnpj))
+            {
+                return BadRequest(new { message = "O parâmetro cpfCnpj é obrigatório." });
+            }
+
+            var response = await _acbrNfeService.ObterStatusSefazAsync(
+                empresaKey,
+                cpfCnpj,
+                autorizador,
                 cancellationToken);
 
             return Ok(response);
@@ -165,7 +186,7 @@ namespace AcbrApi_integration.Controllers
                 request,
                 cancellationToken);
 
-            return Ok(response);
+            return StatusCode(response.HttpStatus ?? StatusCodes.Status200OK, response);
         }
 
         [HttpGet("{empresaKey}/{idNfe}/cancelamento")]

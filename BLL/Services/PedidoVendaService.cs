@@ -35,8 +35,24 @@ namespace GrupoTecnofix_Api.BLL.Services
             return await _repo.GetByIdAsync(id, ct);
         }
 
+        private static void ValidarItens(PedidoVendaCreateUpdateDto dto)
+        {
+            var itens = dto.Itens;
+            if (itens is null || itens.Count == 0)
+                throw new BadRequestException("O pedido deve ter ao menos um item.");
+
+            var vistos = new HashSet<int>();
+            foreach (var i in itens)
+            {
+                if (i.Item < 1)
+                    throw new BadRequestException("O número do item deve ser maior que zero.");
+                if (!vistos.Add(i.Item))
+                    throw new BadRequestException($"O item {i.Item} está repetido no pedido.");
+            }
+        }
         public async Task<int> CreateAsync(PedidoVendaCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarItens(dto);
             // map main entity using AutoMapper
             var entity = _mapper.Map<PedidosVendum>(dto);
 
@@ -56,6 +72,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task UpdateAsync(int id, PedidoVendaCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarItens(dto);
             var entity = await _repo.GetEntityByIdAsync(id, ct);
             if (entity is null) throw new KeyNotFoundException("Pedido venda não encontrado.");
 

@@ -35,8 +35,28 @@ namespace GrupoTecnofix_Api.BLL.Services
             return await _repo.GetByIdAsync(id, ct);
         }
 
+        private static void ValidarItens(PedidoCompraCreateUpdateDto dto)
+        {
+            if (dto.Itens is null || dto.Itens.Count == 0)
+                throw new BadRequestException("O pedido deve ter ao menos um item.");
+
+            var vistos = new HashSet<int>();
+            foreach (var i in dto.Itens)
+            {
+                if (i.Item < 1)
+                    throw new BadRequestException("O número do item deve ser maior que zero.");
+                if (!vistos.Add(i.Item))
+                    throw new BadRequestException($"O item {i.Item} está repetido no pedido.");
+                var desc = $"Item {i.Item} (produto {i.IdProduto})";
+                if (i.PrecoUnitario <= 0)
+                    throw new BadRequestException($"{desc}: preço unitário deve ser maior que zero.");
+                if (i.Quantidade <= 0)
+                    throw new BadRequestException($"{desc}: quantidade deve ser maior que zero.");
+            }
+        }
         public async Task<int> CreateAsync(PedidoCompraCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarItens(dto);
             var entity = _mapper.Map<PedidosCompra>(dto);
             entity.EnsureCreationAudit(_currentUser);
             
@@ -54,6 +74,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task UpdateAsync(int id, PedidoCompraCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarItens(dto);
             var existingEntity = await _repo.GetEntityByIdAsync(id, ct);
             if (existingEntity is null) throw new KeyNotFoundException("Pedido de compra não encontrado.");
 

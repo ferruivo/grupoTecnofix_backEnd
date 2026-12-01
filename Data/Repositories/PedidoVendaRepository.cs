@@ -374,94 +374,27 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .FirstOrDefaultAsync(ct);
         }
 
-        public async Task<LiberarPendenteResponseDto> LiberarPendenteAsync(LiberarPendenteRequestDto dto,int? idUsuario,CancellationToken ct)
-        {
-            var strategy = _db.Database.CreateExecutionStrategy();
-
-            return await strategy.ExecuteAsync(async () =>
-            {
-                await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-
-                var itemPedido = await _db.PedidosVendaItens
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(x =>
-                        x.IdPedidoVenda == dto.IdPedidoVenda &&
-                        x.Item == dto.Item &&
-                        x.IdProduto == dto.IdProduto,
-                        ct);
-
-                var totalLiberar = dto.Alocacoes.Sum(x => x.Quantidade);
-
-               
-                var response = new LiberarPendenteResponseDto
-                {
-                    IdPedidoVenda = dto.IdPedidoVenda,
-                    Item = dto.Item,
-                    Quantidade = itemPedido.Quantidade,
-                    Liberado = totalLiberar,
-                    Status = "L"
-                };
-
-                foreach (var alocacao in dto.Alocacoes)
-                {
-                    var lote = await _db.Lotes
-                        .FirstOrDefaultAsync(x =>
-                            x.IdLote == alocacao.IdLote &&
-                            x.IdProduto == dto.IdProduto,
-                            ct);
-
-                    var qtdUtilizada = lote.QtdUtilizada ?? 0;
-                    var disponivel = lote.Quantidade - qtdUtilizada;
-
-                  
-
-                    var consumo = new Consumolote
-                    {
-                        Idpedidovenda = dto.IdPedidoVenda,
-                        Item = dto.Item,
-                        Idproduto = dto.IdProduto,
-                        Idlote = lote.IdLote,
-                        Quantidade = alocacao.Quantidade,
-                        Data = DateOnly.FromDateTime(DateTime.Now),
-                        Usuario = idUsuario?.ToString() ?? "SISTEMA",
-                        Notafiscal = -1
-                    };
-
-                    await _db.Consumolotes.AddAsync(consumo, ct);
-
-                    lote.QtdUtilizada = qtdUtilizada + alocacao.Quantidade;
-                    _db.Lotes.Update(lote);
-
-                    response.Alocacoes.Add(new LiberarPendenteAlocacaoResponseDto
-                    {
-                        IdLote = lote.IdLote,
-                        Quantidade = alocacao.Quantidade,
-                        NumeroLote = lote.IdLote.ToString()
-                    });
-                }
-
-                await _db.SaveChangesAsync(ct);
-                await transaction.CommitAsync(ct);
-
-                return response;
-            });
-        }
-
         public async Task<List<LiberacaoAlocacoesDto>> GetAlocacoesLiberadasAsync(int idPedidoVenda,int? item,CancellationToken ct)
         {
             var consumos = await (
                 from c in _db.Consumolotes.AsNoTracking()
                 join l in _db.Lotes.AsNoTracking()
                     on c.Idlote equals l.IdLote
-                where c.Idpedidovenda == idPedidoVenda && c.Notafiscal == -1
+                join pc in _db.PedidosCompras.AsNoTracking() on l.PedidoCompra equals pc.IdPedidoCompra into pcs
+                from pc in pcs.DefaultIfEmpty()
+                join f in _db.Fornecedores.AsNoTracking() on pc.IdFornecedor equals f.IdFornecedor into fs
+                from f in fs.DefaultIfEmpty()
+                where c.Idpedidovenda == idPedidoVenda && c.Notafiscal == GrupoTecnofix_Api.Utils.ConsumoLoteStatus.Liberado
                 orderby c.Item, c.IdConsumolote
                 select new
                 {
+                    c.IdConsumolote,
                     c.Item,
                     c.Idproduto,
                     c.Idlote,
                     c.Quantidade,
-                    NumeroLote = l.IdLote.ToString()
+                    NumeroLote = l.IdLote.ToString(),
+                    FornecedorNome = f == null ? string.Empty : (f.Fantasia ?? f.Razaosocial ?? string.Empty)
                 })
                 .ToListAsync(ct);
 
@@ -494,10 +427,11 @@ namespace GrupoTecnofix_Api.Data.Repositories
                         .Where(c => c.Item == i.Item)
                         .Select(c => new LiberacaoAlocacaoDto
                         {
+                            IdConsumolote = c.IdConsumolote,
                             IdLote = c.Idlote,
                             NumeroLote = c.NumeroLote,
                             Quantidade = c.Quantidade,
-                            FornecedorNome = string.Empty
+                            FornecedorNome = c.FornecedorNome
                         })
                         .ToList();
 
@@ -517,88 +451,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
             return result;
         }
 
-        public async Task<EstornarLiberacaoResponseDto> EstornarLiberacaoAsync(EstornarLiberacaoRequestDto dto,CancellationToken ct)
-        {
-            var strategy = _db.Database.CreateExecutionStrategy();
-
-            return await strategy.ExecuteAsync(async () =>
-            {
-                await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-
-                var consumos = await _db.Consumolotes
-                    .Where(c =>
-                        c.Idpedidovenda == dto.IdPedidoVenda &&
-                        c.Item == dto.Item &&
-                        c.Idlote == dto.IdLote)
-                    .OrderByDescending(c => c.IdConsumolote)
-                    .ToListAsync(ct);
-
-                if (consumos.Count == 0)
-                    throw new KeyNotFoundException("Liberação do lote não encontrada.");
-
-                var totalConsumidoLote = consumos.Sum(c => c.Quantidade);
-                var quantidadeEstornar = dto.Quantidade ?? totalConsumidoLote;
-
-                if (quantidadeEstornar > totalConsumidoLote)
-                    throw new InvalidOperationException("Quantidade de estorno maior que a quantidade liberada para o lote.");
-
-                var lote = await _db.Lotes
-                    .FirstOrDefaultAsync(l => l.IdLote == dto.IdLote, ct);
-
-                if (lote is null)
-                    throw new KeyNotFoundException("Lote não encontrado.");
-
-                var restanteEstornar = quantidadeEstornar;
-
-                foreach (var consumo in consumos)
-                {
-                    if (restanteEstornar <= 0)
-                        break;
-
-                    if (consumo.Quantidade <= restanteEstornar)
-                    {
-                        restanteEstornar -= consumo.Quantidade;
-                        _db.Consumolotes.Remove(consumo);
-                    }
-                    else
-                    {
-                        consumo.Quantidade -= restanteEstornar;
-                        restanteEstornar = 0;
-                        _db.Consumolotes.Update(consumo);
-                    }
-                }
-
-                lote.QtdUtilizada = (lote.QtdUtilizada ?? 0) - quantidadeEstornar;
-
-                if (lote.QtdUtilizada < 0)
-                    lote.QtdUtilizada = 0;
-
-                _db.Lotes.Update(lote);
-
-                await _db.SaveChangesAsync(ct);
-
-                var liberadoAtual = await _db.Consumolotes
-                    .AsNoTracking()
-                    .Where(c =>
-                        c.Idpedidovenda == dto.IdPedidoVenda &&
-                        c.Item == dto.Item)
-                    .SumAsync(c => (decimal?)c.Quantidade, ct) ?? 0;
-
-                var status = liberadoAtual == 0 ? "P" : "X";
-
-                await transaction.CommitAsync(ct);
-
-                return new EstornarLiberacaoResponseDto
-                {
-                    IdPedidoVenda = dto.IdPedidoVenda,
-                    Item = dto.Item,
-                    Liberado = liberadoAtual,
-                    Status = status
-                };
-            });
-        }
-
-        public async Task<ExpedicaoConsumoLoteDto?> GetExpedicaoConsumoLoteAsync(int idCliente,CancellationToken ct)
+        public async Task<ExpedicaoConsumoLoteDto?> GetExpedicaoConsumoLoteAsync(int idCliente, long statusConsumo, CancellationToken ct)
         {
             var dados = await (
                 from c in _db.Consumolotes.AsNoTracking()
@@ -615,7 +468,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     on cli.IdMunicipio equals m.IdMunicipio
                 join t in _db.Transportadoras.AsNoTracking()
                 on cli.IdTransportadora equals t.IdTransportadora
-                where c.Notafiscal == -1
+                where c.Notafiscal == statusConsumo
                       && pv.IdCliente == idCliente
                 select new
                 {
@@ -631,6 +484,8 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     pvi.ProdutoCliente,
                     c.Quantidade,
                     c.Idlote,
+                    c.Idpedidovenda,
+                    c.Item,
                     pvi.PrecoUnitario,
                     Total = c.Quantidade * pvi.PrecoUnitario,
 
@@ -643,6 +498,8 @@ namespace GrupoTecnofix_Api.Data.Repositories
 
             if (dados.Count == 0)
                 return null;
+
+            var localizacoes = await GrupoTecnofix_Api.Utils.LoteLocalizacao.GetAsync(_db, dados.Select(x => x.Idlote).ToList(), ct);
 
             var cabecalho = dados.First();
 
@@ -660,6 +517,9 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 {
                     IdProduto = x.IdProduto,
                     IdConsumo = x.IdConsumo,
+                    IdPedidoVenda = x.Idpedidovenda,
+                    Item = x.Item,
+                    Localizacao = localizacoes.GetValueOrDefault(x.Idlote, string.Empty),
                     ProdutoCodigo = x.ProdutoCodigo,
                     ProdutoDescricao = x.ProdutoDescricao,
                     ProdutoCliente = x.ProdutoCliente,

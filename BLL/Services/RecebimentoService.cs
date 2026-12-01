@@ -46,27 +46,55 @@ namespace GrupoTecnofix_Api.BLL.Services
             return await _repo.GetLotesByPedidoAsync(idPedidoCompra, ct);
         }
 
-        public async Task<byte[]> GetEtiquetasByLoteAsync(long idLote, CancellationToken ct)
+        /// <summary>PDF das etiquetas do lote com as quantidades atuais (alocação); null se tudo foi consumido.</summary>
+        public async Task<byte[]?> GetEtiquetasByLoteAsync(long idLote, CancellationToken ct)
         {
             var etquetaDto = await _repo.GetLoteEtiquetaByIdAsync(idLote, ct);
             var empresa = await _empresaRepo.GetAsync(null, ct);
+            if (empresa is null)
+                throw new InvalidOperationException("Empresa não cadastrada. Cadastre a empresa para gerar as etiquetas.");
             etquetaDto.Empresa = empresa.NomeFantasia;
-            return GerarEtiquetasPdf(etquetaDto);
+            var alocadas = await _repo.GetQtdAlocadaPorEtqAsync((int)idLote, ct);
+            return GerarEtiquetasPdf(etquetaDto, alocadas);
         }
 
-        public byte[] GerarEtiquetasPdf(EtiquetaProdutoDto dto)
+        private const int MaxEtiquetas = 2000;
+
+        public byte[]? GerarEtiquetasPdf(EtiquetaProdutoDto dto, IReadOnlyDictionary<int, int>? qtdAtualPorEtq = null)
         {
-            var etiquetas = new List<int>();
+            if (dto.QuantidadeTotal <= 0)
+                throw new InvalidOperationException("Lote sem quantidade para etiquetar.");
 
-            var restante = dto.QuantidadeTotal;
+            if (dto.Fator <= 0)
+                throw new InvalidOperationException("O produto não possui fator de embalagem válido. Cadastre a embalagem padrão do produto e tente novamente.");
 
-            while (restante > 0)
-            {
-                var qtd = restante >= dto.Fator ? dto.Fator : restante;
-                etiquetas.Add((int)qtd);
-                restante -= qtd;
-            }
+            // O código de barras é lote(6)+numero(4)+quantidade(4): produtos legados com fator > 9999
+            // gerariam quantidade com 5+ dígitos e quebrariam o formato. Limita a quantidade por etiqueta.
+            var fator = Math.Min(dto.Fator, 9999);
 
+            var totalEtiquetas = Math.Ceiling(dto.QuantidadeTotal / fator);
+            if (totalEtiquetas > MaxEtiquetas)
+                throw new InvalidOperationException($"A quantidade do lote geraria {totalEtiquetas:0} etiquetas (máximo {MaxEtiquetas}). Revise a embalagem padrão do produto.");
+
+            var tamanhos = EtiquetasLote.DividirEtiquetas(dto.QuantidadeTotal, fator);
+            // Quantidade por etiqueta: divisão original; etiquetas com alocação usam a Qtd atual (Qtd = 0 não imprime).
+            var porEtq = new SortedDictionary<int, int>();
+            for (var i = 0; i < tamanhos.Count; i++) porEtq[i + 1] = tamanhos[i];
+            if (qtdAtualPorEtq != null)
+                foreach (var (etq, qtd) in qtdAtualPorEtq)
+                    porEtq[etq] = qtd;
+
+            var itens = porEtq
+                .Where(kv => kv.Value > 0)
+                .Select(kv => new EtiquetaImpressao(dto.Lote, dto.ProdutoCodigo, dto.ProdutoDescricao, kv.Key, Math.Min(kv.Value, 9999)))
+                .ToList();
+            if (itens.Count == 0) return null;
+
+            return GerarPdfEtiquetas(dto.Empresa, itens);
+        }
+
+        public byte[] GerarPdfEtiquetas(string empresa, IReadOnlyList<EtiquetaImpressao> etiquetas)
+        {
             var logoPath = Path.Combine(
                 Directory.GetCurrentDirectory(),
                 "wwwroot",
@@ -78,15 +106,12 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             return Document.Create(container =>
             {
-                for (int i = 0; i < etiquetas.Count; i++)
+                foreach (var etiqueta in etiquetas)
                 {
-                    var numeroEtiqueta = i + 1;
-                    var quantidadeEtiqueta = etiquetas[i];
+                    var numeroEtiqueta = etiqueta.Numero;
+                    var quantidadeEtiqueta = etiqueta.Quantidade;
 
-                    var codigoBarras =
-                        dto.Lote.ToString().PadLeft(6, '0') +
-                        numeroEtiqueta.ToString().PadLeft(4, '0') +
-                        quantidadeEtiqueta.ToString().PadLeft(4, '0');
+                    var codigoBarras = EtiquetasLote.CodigoBarras(etiqueta.Lote, numeroEtiqueta, quantidadeEtiqueta);
 
                     var barcodeBytes = GenerateBarcode(codigoBarras);
 
@@ -122,7 +147,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                                     {
                                         title.Item()
                                             .AlignCenter()
-                                            .Text(dto.Empresa)
+                                            .Text(empresa)
                                             .FontSize(7)
                                             .Bold();
 
@@ -139,7 +164,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                                     {
                                         text.DefaultTextStyle(x => x.FontSize(6).Bold());
                                         text.Span("PRODUTO ");
-                                        text.Span($"{dto.ProdutoCodigo} - {dto.ProdutoDescricao}");
+                                        text.Span($"{etiqueta.ProdutoCodigo} - {etiqueta.ProdutoDescricao}");
                                     });
 
                                 col.Item()
@@ -153,7 +178,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
                                         row.ConstantItem(80)
                                             .AlignRight()
-                                            .Text($"DEM: {dto.Lote} / {numeroEtiqueta}")
+                                            .Text($"DEM: {etiqueta.Lote} / {numeroEtiqueta}")
                                             .FontSize(8)
                                             .Bold();
                                     });

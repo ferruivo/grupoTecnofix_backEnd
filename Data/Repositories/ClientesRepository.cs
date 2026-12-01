@@ -267,17 +267,40 @@ namespace GrupoTecnofix_Api.Data.Repositories
             return _db.Clientes.AddAsync(entity).AsTask();
         }
 
-        public Task SaveAsync(CancellationToken ct)
+        public async Task SaveAsync(CancellationToken ct)
         {
             try
             {
-                return _db.SaveChangesAsync();
+                await _db.SaveChangesAsync(ct);
             }
-            catch (Exception ex)
+            catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException sql
+                                               && (sql.Number == 2601 || sql.Number == 2627))
             {
-                return null;
+                var msg = sql.Message;
+                if (msg.Contains("CNPJ", StringComparison.OrdinalIgnoreCase))
+                    throw new GrupoTecnofix_Api.Utils.ConflictException("Já existe um cliente cadastrado com este CNPJ.");
+                if (msg.Contains("CPF", StringComparison.OrdinalIgnoreCase))
+                    throw new GrupoTecnofix_Api.Utils.ConflictException("Já existe um cliente cadastrado com este CPF.");
+                throw new GrupoTecnofix_Api.Utils.ConflictException("Já existe um cliente cadastrado com estes dados.");
             }
+        }
 
+        public Task<bool> ExisteCnpjAsync(string cnpj, int? excludeId, CancellationToken ct)
+        {
+            return _db.Clientes.AsNoTracking()
+                .AnyAsync(c => c.Cnpj == cnpj && (excludeId == null || c.IdCliente != excludeId), ct);
+        }
+
+        public Task<bool> ExisteCondicaoPagamentoAsync(int idCondicaoPagamento, CancellationToken ct)
+        {
+            return _db.Condicoespagamentos.AsNoTracking()
+                .AnyAsync(c => c.IdCondicoespagamento == idCondicaoPagamento, ct);
+        }
+
+        public Task<bool> ExisteCpfAsync(string cpf, int? excludeId, CancellationToken ct)
+        {
+            return _db.Clientes.AsNoTracking()
+                .AnyAsync(c => c.Cpf == cpf && (excludeId == null || c.IdCliente != excludeId), ct);
         }
 
         public async Task<List<OrigemCadastroDto>> GetListOrigemAsync(string? search, CancellationToken ct)

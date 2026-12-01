@@ -76,6 +76,12 @@ namespace AcbrApi_integration.Interfaces
             string idNfe,
             CancellationToken cancellationToken = default);
 
+        Task<SefazStatusResponse> ObterStatusSefazAsync(
+            string empresaKey,
+            string cpfCnpj,
+            string? autorizador = null,
+            CancellationToken cancellationToken = default);
+
         Task<ListarEventosNfeResponse> ListarEventosNfeAsync(
             string empresaKey,
             ListarEventosNfeRequest filtro,

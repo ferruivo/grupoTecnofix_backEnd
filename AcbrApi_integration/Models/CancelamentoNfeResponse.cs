@@ -45,6 +45,12 @@ namespace AcbrApi_integration.Models
 
         [JsonExtensionData]
         public Dictionary<string, object>? DadosExtras { get; set; }
+
+        [JsonPropertyName("http_status")]
+        public int? HttpStatus { get; set; }
+
+        [JsonPropertyName("is_error")]
+        public bool IsError { get; set; }
     }
 
     public class NfeEventoAutorResponse

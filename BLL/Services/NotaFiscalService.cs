@@ -27,6 +27,7 @@ namespace GrupoTecnofix_Api.BLL.Services
         private readonly IMunicipiosRepository _municipiosRepo;
         private readonly IProdutosService _produtosService;
         private readonly ICondicoesPagamentoService _condicoesPagamentoService;
+        private readonly INotaFiscalPreviewService _previewService;
 
         public NotaFiscalService(
             INotaFiscalRepository repo,
@@ -40,8 +41,10 @@ namespace GrupoTecnofix_Api.BLL.Services
             IFornecedoresService fornecedoresService,
             IMunicipiosRepository municipiosRepo,
             IProdutosService produtosService,
-            ICondicoesPagamentoService condicoesPagamentoService)
+            ICondicoesPagamentoService condicoesPagamentoService,
+            INotaFiscalPreviewService previewService)
         {
+            _previewService = previewService;
             _repo = repo;
             _currentUser = currentUser;
             _mapper = mapper;
@@ -241,7 +244,9 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             nota.EnsureCreationAudit(_currentUser);
 
+            var previewMotor = await AplicarTributosDoPreviewAsync(nota, ct);
             await _calculoService.CalcularAsync(nota, ct);
+            AplicarTotaisIcmsDoMotor(nota, previewMotor);
 
             await _repo.AddAsync(nota, ct);
             await _repo.SaveAsync(ct);
@@ -259,14 +264,244 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (nota is null)
                 throw new KeyNotFoundException("Nota fiscal não encontrada.");
 
-            _mapper.Map(dto, nota);
+            ValidarEditavel(nota);
+
+            AplicarUpdate(nota, dto);
 
             nota.DataAlteracao = DateTime.Now;
             nota.EnsureUpdateAudit(_currentUser);
 
+            var previewMotor = await AplicarTributosDoPreviewAsync(nota, ct);
             await _calculoService.CalcularAsync(nota, ct);
+            AplicarTotaisIcmsDoMotor(nota, previewMotor);
 
             await _repo.SaveAsync(ct);
+        }
+
+        private static readonly string[] StatusNaoEditaveis = { "AUTORIZADA", "CANCELADA", "EM_PROCESSAMENTO" };
+
+        /// <summary>Falso quando a nota já foi autorizada/cancelada/está em processamento (ou tem protocolo).</summary>
+        internal static bool StatusEditavel(string? status, string? protocolo)
+        {
+            var st = (status ?? string.Empty).Trim().ToUpperInvariant();
+            return !StatusNaoEditaveis.Contains(st) && string.IsNullOrWhiteSpace(protocolo);
+        }
+
+        private static void ValidarEditavel(NotaFiscal nota)
+        {
+            if (!StatusEditavel(nota.Status, nota.ProtocoloAutorizacao))
+                throw new ConflictException(
+                    $"Nota fiscal com status '{nota.Status}' não pode ser alterada (autorizada, cancelada ou em processamento).");
+        }
+
+        /// <summary>
+        /// Aplica o DTO sobre a nota rastreada: cabeçalho só sobrescreve quando informado; itens por
+        /// IdNotaFiscalItem (atualiza / adiciona / remove ausentes), sem Clear() em coleção rastreada com FK obrigatória.
+        /// </summary>
+        internal void AplicarUpdate(NotaFiscal nota, NotaFiscalUpdateDto dto)
+        {
+            static string? Txt(string? v) => string.IsNullOrWhiteSpace(v) ? null : v;
+
+            if (Txt(dto.Status) is { } st) nota.Status = st.Trim().ToUpperInvariant();
+            if (Txt(dto.ChaveAcesso) is { } ch) nota.ChaveAcesso = ch;
+            if (Txt(dto.ProtocoloAutorizacao) is { } pr) nota.ProtocoloAutorizacao = pr;
+            if (dto.DataAutorizacao.HasValue) nota.DataAutorizacao = dto.DataAutorizacao;
+
+            if (Txt(dto.TipoMovimento) is { } tm) nota.TipoMovimento = tm;
+            if (dto.Finalidade.HasValue) nota.Finalidade = dto.Finalidade.Value;
+            if (Txt(dto.TipoOperacao) is { } top) nota.TipoOperacao = top;
+            if (dto.DataEmissao.HasValue && dto.DataEmissao.Value != default) nota.DataEmissao = dto.DataEmissao.Value;
+            if (dto.DataSaidaEntrada.HasValue) nota.DataSaidaEntrada = dto.DataSaidaEntrada;
+            if (dto.IdDestinatario.HasValue) nota.IdDestinatario = dto.IdDestinatario;
+            if (dto.TipoDestinatario != null) nota.TipoDestinatario = Txt(dto.TipoDestinatario);
+            if (dto.IdPagamento.HasValue) nota.IdPagamento = dto.IdPagamento;
+            if (dto.IdNaturezaOperacao is > 0) nota.IdNaturezaOperacao = dto.IdNaturezaOperacao.Value;
+            if (dto.IdTransportadora.HasValue) nota.IdTransportadora = dto.IdTransportadora;
+            if (dto.TipoFrete != null) nota.TipoFrete = Txt(dto.TipoFrete);
+            if (dto.Antt != null) nota.Antt = Txt(dto.Antt);
+            if (dto.Placa != null) nota.Placa = Txt(dto.Placa);
+            if (dto.UfPlaca != null) nota.UfPlaca = Txt(dto.UfPlaca);
+            if (dto.PesoLiquido.HasValue) nota.PesoLiquido = dto.PesoLiquido.Value;
+            if (dto.PesoBruto.HasValue) nota.PesoBruto = dto.PesoBruto.Value;
+
+            nota.ValorFrete = dto.ValorFrete;
+            nota.ValorSeguro = dto.ValorSeguro;
+            nota.ValorDesconto = dto.ValorDesconto;
+            nota.ValorDespesasAcessorias = dto.ValorDespesasAcessorias;
+            if (dto.Observacao != null) nota.Observacao = dto.Observacao;
+            if (dto.ObservacaoAdicional != null) nota.ObservacaoAdicional = dto.ObservacaoAdicional;
+
+            nota.NotaFiscalItems ??= new List<NotaFiscalItem>();
+            var existentes = nota.NotaFiscalItems
+                .Where(i => i.IdNotaFiscalItem > 0)
+                .ToDictionary(i => i.IdNotaFiscalItem);
+            var mantidos = new HashSet<long>();
+
+            foreach (var d in dto.Itens)
+            {
+                NotaFiscalItem item;
+                if (d.IdNotaFiscalItem > 0)
+                {
+                    if (!existentes.TryGetValue(d.IdNotaFiscalItem, out item!))
+                        throw new ConflictException($"Item {d.IdNotaFiscalItem} não pertence a esta nota fiscal.");
+                    if (!mantidos.Add(d.IdNotaFiscalItem))
+                        throw new ConflictException($"Item {d.IdNotaFiscalItem} informado em duplicidade.");
+                }
+                else
+                {
+                    item = new NotaFiscalItem();
+                    nota.NotaFiscalItems.Add(item);
+                }
+
+                if (d.IdProduto > 0) item.IdProduto = d.IdProduto;
+                if (d.Item > 0) item.Item = d.Item;
+                if (d.CodigoProduto != null) item.CodigoProduto = Txt(d.CodigoProduto);
+                if (d.DescricaoProduto != null) item.DescricaoProduto = Txt(d.DescricaoProduto);
+                if (d.Ncm != null) item.Ncm = Txt(d.Ncm);
+                if (d.Cest != null) item.Cest = Txt(d.Cest);
+                if (d.Cfop != null) item.Cfop = Txt(d.Cfop);
+                if (d.Unidade != null) item.Unidade = Txt(d.Unidade);
+                if (d.PedidoCliente != null) item.PedidoCliente = Txt(d.PedidoCliente);
+                if (d.ItemPedidoCliente != null) item.ItemPedidoCliente = Txt(d.ItemPedidoCliente);
+                if (d.IdConsumo.HasValue) item.IdConsumo = d.IdConsumo;
+
+                item.Quantidade = d.Quantidade;
+                item.PrecoUnitario = d.PrecoUnitario;
+                item.PercentualIpi = d.PercentualIpi;
+                item.PercentualIcms = d.PercentualIcms;
+                item.ValorProduto = d.ValorProduto;
+                item.ValorDesconto = d.ValorDesconto;
+                item.ValorFrete = d.ValorFrete;
+                item.ValorSeguro = d.ValorSeguro;
+                item.ValorOutrasDespesas = d.ValorOutrasDespesas;
+                item.ValorTotal = d.ValorTotal;
+
+                // Tributos enviados substituem os atuais (o preview recalcula em seguida quando há IdProduto).
+                if (d.Tributos.Count > 0)
+                {
+                    item.NotaFiscalItemTributos ??= new List<NotaFiscalItemTributo>();
+                    var persistidos = item.NotaFiscalItemTributos.Where(t => t.IdNotaFiscalItemTributo > 0).ToList();
+                    if (persistidos.Count > 0) _repo.RemoverTributos(persistidos);
+                    foreach (var t in item.NotaFiscalItemTributos.Where(t => t.IdNotaFiscalItemTributo <= 0).ToList())
+                        item.NotaFiscalItemTributos.Remove(t);
+                    foreach (var t in persistidos)
+                        item.NotaFiscalItemTributos.Remove(t);
+                    foreach (var t in d.Tributos)
+                        item.NotaFiscalItemTributos.Add(_mapper.Map<NotaFiscalItemTributo>(t));
+                }
+            }
+
+            // Itens ausentes do payload são removidos (tributos primeiro); sem itens no payload, preserva os atuais.
+            if (dto.Itens.Count > 0)
+            {
+                var remover = nota.NotaFiscalItems
+                    .Where(i => i.IdNotaFiscalItem > 0 && !mantidos.Contains(i.IdNotaFiscalItem))
+                    .ToList();
+                foreach (var i in remover)
+                {
+                    var trib = i.NotaFiscalItemTributos?.ToList() ?? new List<NotaFiscalItemTributo>();
+                    if (trib.Count > 0) _repo.RemoverTributos(trib);
+                    nota.NotaFiscalItems.Remove(i);
+                }
+                if (remover.Count > 0) _repo.RemoverItens(remover);
+            }
+        }
+
+        /// <summary>
+        /// Recalcula no servidor os tributos de cada item com o MESMO serviço do preview
+        /// (não confia nos tributos enviados pelo cliente) e substitui NotaFiscalItemTributos.
+        /// Itens sem IdProduto (ex.: PUT que não reenvia o produto) mantêm os tributos recebidos.
+        /// </summary>
+        private async Task<NotaFiscalPreviewResponseDto?> AplicarTributosDoPreviewAsync(NotaFiscal nota, CancellationToken ct)
+        {
+            var itens = nota.NotaFiscalItems.ToList();
+            if (itens.Count == 0 || itens.Any(i => i.IdProduto <= 0))
+                return null;
+
+            static decimal Aliq(NotaFiscalItem i, string tipo) =>
+                i.NotaFiscalItemTributos?
+                    .FirstOrDefault(t => string.Equals(t.TipoTributo?.Trim(), tipo, StringComparison.OrdinalIgnoreCase))?
+                    .Aliquota ?? 0m;
+
+            var req = new NotaFiscalPreviewRequestDto
+            {
+                TipoMovimento = nota.TipoMovimento,
+                TipoOperacao = nota.TipoOperacao,
+                IdDestinatario = nota.IdDestinatario,
+                TipoDestinatario = nota.TipoDestinatario,
+                IdNaturezaOperacao = nota.IdNaturezaOperacao,
+                DataEmissao = nota.DataEmissao,
+                ValorFrete = nota.ValorFrete,
+                ValorSeguro = nota.ValorSeguro,
+                ValorDesconto = nota.ValorDesconto,
+                ValorDespesasAcessorias = nota.ValorDespesasAcessorias,
+                Itens = itens.Select(i => new NotaFiscalPreviewItemRequestDto
+                {
+                    OrigemItem = i.IdConsumo.HasValue ? "CONSUMO_LOTE" : "MANUAL",
+                    IdConsumo = i.IdConsumo,
+                    IdProduto = i.IdProduto,
+                    Quantidade = i.Quantidade,
+                    PrecoUnitario = i.PrecoUnitario,
+                    ValorDesconto = i.ValorDesconto,
+                    ValorFrete = i.ValorFrete,
+                    ValorSeguro = i.ValorSeguro,
+                    ValorOutrasDespesas = i.ValorOutrasDespesas,
+                    PercentualIcms = i.PercentualIcms != 0 ? i.PercentualIcms : Aliq(i, "ICMS"),
+                    PercentualIpi = i.PercentualIpi != 0 ? i.PercentualIpi : Aliq(i, "IPI"),
+                    Cfop = i.Cfop
+                }).ToList()
+            };
+
+            var preview = await _previewService.GerarPreviewAsync(req, ct);
+
+            for (var idx = 0; idx < itens.Count; idx++)
+            {
+                var item = itens[idx];
+                var pv = preview.Itens[idx];
+
+                // Valores do item já com o rateio de frete/seguro/despesas/desconto do cabeçalho (mesmo motor do preview).
+                item.ValorDesconto = pv.ValorDesconto;
+                item.ValorFrete = pv.ValorFrete;
+                item.ValorSeguro = pv.ValorSeguro;
+                item.ValorOutrasDespesas = pv.ValorOutrasDespesas;
+                if (string.IsNullOrWhiteSpace(item.Cfop)) item.Cfop = pv.Cfop;
+
+                item.NotaFiscalItemTributos ??= new List<NotaFiscalItemTributo>();
+
+                // Tributos antigos já estão rastreados pelo EF (FK obrigatória, sem cascade): só Clear() "desassocia"
+                // e o próximo SaveChanges falha ("association ... has been severed"). Exclui explicitamente.
+                var tributosAntigos = item.NotaFiscalItemTributos.ToList();
+                item.NotaFiscalItemTributos.Clear();
+                _repo.RemoverTributos(tributosAntigos);
+
+                foreach (var t in pv.Tributos)
+                {
+                    item.NotaFiscalItemTributos.Add(new NotaFiscalItemTributo
+                    {
+                        TipoTributo = t.TipoTributo,
+                        Cst = t.Cst,
+                        Csosn = t.Csosn,
+                        CclassTrib = t.CClassTrib,
+                        CodigoBeneficioFiscal = t.CodigoBeneficioFiscal,
+                        Observacao = t.Observacao,
+                        BaseCalculo = t.BaseCalculo,
+                        Aliquota = t.Aliquota,
+                        Valor = t.Valor
+                    });
+                }
+            }
+
+            return preview;
+        }
+
+        /// <summary>
+        /// Totais de ICMS (vBC/vICMS) vêm do motor: ele aplica a regra do Simples (zera, exceto naturezas 1 e 5).
+        /// </summary>
+        private static void AplicarTotaisIcmsDoMotor(NotaFiscal nota, NotaFiscalPreviewResponseDto? preview)
+        {
+            if (preview == null) return;
+            nota.BaseIcms = preview.BaseIcms;
+            nota.ValorIcms = preview.ValorIcms;
         }
 
         public async Task DeleteAsync(
@@ -278,8 +513,20 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (nota is null)
                 throw new KeyNotFoundException("Nota fiscal não encontrada.");
 
-            await _repo.DeleteAsync(nota, ct);
-            await _repo.SaveAsync(ct);
+            var statusExcluiveis = new[]
+            {
+                "RASCUNHO", "DIGITADA", "SALVO", "PREVIEW_PENDENTE",
+                "PREVIEW_GERADO", "VALIDADA", "REJEITADA"
+            };
+
+            var transmitida = !statusExcluiveis.Contains((nota.Status ?? string.Empty).Trim().ToUpperInvariant())
+                || !string.IsNullOrWhiteSpace(nota.ProtocoloAutorizacao)
+                || nota.DataAutorizacao.HasValue;
+
+            if (transmitida)
+                throw new ConflictException("Somente notas não transmitidas podem ser excluídas.");
+
+            await _repo.DeleteELiberarConsumosAsync(nota, ct);
         }
 
         public async Task AddEventoAsync(
@@ -315,12 +562,57 @@ namespace GrupoTecnofix_Api.BLL.Services
     long idNotaFiscal,
     CancellationToken ct)
         {
-            var nota = await _repo.GetByIdForUpdateAsync(idNotaFiscal, ct);
-
-            if (nota is null)
+            // Status anterior (sem rastreamento) para pré-validar e para restaurar se a emissão não chegar a gravar o resultado.
+            var estado = await _repo.GetEstadoEmissaoAsync(idNotaFiscal, ct);
+            if (estado is null)
                 throw new KeyNotFoundException("Nota fiscal não encontrada.");
 
+            var statusAnterior = (estado.Value.Status ?? string.Empty).Trim();
+            if (statusAnterior.Equals(NotaFiscalReservaEmissao.StatusEmProcessamento, StringComparison.OrdinalIgnoreCase))
+                statusAnterior = "RASCUNHO"; // reserva vencida: o status original se perdeu
+
+            var motivo = NotaFiscalReservaEmissao.Avaliar(estado.Value.Status, estado.Value.Protocolo, estado.Value.DataAlteracao, DateTime.Now);
+            if (motivo != MotivoReservaEmissao.Permitida)
+                throw new ConflictException(NotaFiscalReservaEmissao.Mensagem(motivo)!);
+
+            // Reserva atômica no banco: apenas uma requisição concorrente consegue (evita transmitir duas vezes).
+            var reservou = await _repo.TentarIniciarEmissaoAsync(
+                idNotaFiscal, DateTime.Now - NotaFiscalReservaEmissao.TempoLimiteReserva, ct);
+            if (!reservou)
+            {
+                var atual = await _repo.GetEstadoEmissaoAsync(idNotaFiscal, ct);
+                if (atual is null)
+                    throw new KeyNotFoundException("Nota fiscal não encontrada.");
+                var m = NotaFiscalReservaEmissao.Avaliar(atual.Value.Status, atual.Value.Protocolo, atual.Value.DataAlteracao, DateTime.Now);
+                throw new ConflictException(NotaFiscalReservaEmissao.Mensagem(m) ?? NotaFiscalReservaEmissao.MensagemEmAndamento);
+            }
+
+            var resultadoDefinido = false;
+            try
+            {
+                var nota = await _repo.GetByIdForUpdateAsync(idNotaFiscal, ct);
+                if (nota is null)
+                    throw new KeyNotFoundException("Nota fiscal não encontrada.");
+
+                await EmitirReservadaAsync(nota, () => resultadoDefinido = true, ct);
+            }
+            finally
+            {
+                // Qualquer saída sem resultado definido (exceção, timeout, falha de infra, cancelamento) devolve a nota ao status anterior.
+                // Após a resposta da ACBr (sucesso/rejeição) NÃO restaura: se o save final falhar, fica EM_PROCESSAMENTO para 'Atualizar situação'.
+                if (!resultadoDefinido)
+                {
+                    try { await _repo.LiberarReservaAsync(idNotaFiscal, statusAnterior, CancellationToken.None); }
+                    catch { /* não mascara a exceção original */ }
+                }
+            }
+        }
+
+        private async Task EmitirReservadaAsync(NotaFiscal nota, Action marcarResultadoDefinido, CancellationToken ct)
+        {
+            var previewMotor = await AplicarTributosDoPreviewAsync(nota, ct);
             await _calculoService.CalcularAsync(nota, ct);
+            AplicarTotaisIcmsDoMotor(nota, previewMotor);
 
             // Build EmitirNfeRequest
             var request = await BuildEmitirRequestAsync(nota, ct);
@@ -328,15 +620,29 @@ namespace GrupoTecnofix_Api.BLL.Services
             // Call Acbr API
             var client = _httpFactory.CreateClient("AcbrApi");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
 
-            var response = await client.PostAsJsonAsync($"api/nfe/{empresaKey}/emitir", request, ct);
+            HttpResponseMessage response;
+            try
+            {
+                response = await client.PostAsJsonAsync($"api/nfe/{empresaKey}/emitir", request, ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+            {
+                // Timeout/falha de rede: não se sabe se a SEFAZ recebeu a nota. Não assume sucesso nem rejeição e
+                // MANTÉM a reserva (EM_PROCESSAMENTO): reemitir às cegas pode duplicar; reconcilia com 'Atualizar situação'
+                // (ou libera sozinha após o tempo limite da reserva).
+                marcarResultadoDefinido();
+                throw new ConflictException(
+                    "Não foi possível confirmar a emissão (falha de comunicação com a NFE API). " +
+                    "A nota ficou 'Em processamento': use 'Atualizar situação' para consultar antes de tentar emitir novamente.");
+            }
 
             var responseBody = await response.Content.ReadAsStringAsync(ct);
 
-            // default: consider error when HTTP status != 200
+            // A AcbrApi_integration repassa o status HTTP real da NFE API: erro = qualquer status fora de 2xx
             var httpStatus = (int)response.StatusCode;
-            var isError = httpStatus != 200;
+            var isError = !response.IsSuccessStatusCode;
 
             // attempt to parse fields from JSON body
             string id = null;
@@ -358,7 +664,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                         if (hs.TryGetInt32(out var v))
                         {
                             httpStatus = v;
-                            isError = httpStatus != 200;
+                            isError = httpStatus is < 200 or >= 300;
                         }
                     }
 
@@ -412,6 +718,36 @@ namespace GrupoTecnofix_Api.BLL.Services
                 // ignore parse errors
             }
 
+            // Falha de comunicação/cota/credenciais (não é rejeição da SEFAZ): o resultado real é desconhecido
+            // ou a nota nem chegou à SEFAZ. Não marca REJEITADA; registra o evento e avisa o usuário.
+            var falhaDeInfra = httpStatus is 401 or 402 or 403 or 429 or >= 500;
+            if (falhaDeInfra)
+            {
+                string? usuarioInfra = null;
+                try { usuarioInfra = _currentUser.GetUsuarioLogadoId().ToString(); } catch (UnauthorizedAccessException) { }
+
+                await _repo.AddEventoAsync(new NotaFiscalEvento
+                {
+                    IdNotaFiscal = nota.IdNotaFiscal,
+                    DataEvento = DateTime.Now,
+                    TipoEvento = "2",
+                    XmlRetorno = responseBody,
+                    Usuario = usuarioInfra
+                }, ct);
+                await _repo.SaveAsync(ct);
+
+                throw new ConflictException(httpStatus switch
+                {
+                    402 => "Créditos ou cota da NFE API insuficientes para emitir a nota.",
+                    429 => "Limite de requisições da NFE API atingido. Aguarde alguns segundos e tente novamente.",
+                    401 or 403 => "Credenciais/permissões da integração com a NFE API inválidas. Contate o suporte.",
+                    _ => "A NFE API não respondeu corretamente. Consulte a situação da nota antes de tentar emitir novamente."
+                });
+            }
+
+            // Resposta conclusiva da SEFAZ/ACBr: a partir daqui o status final é gravado abaixo; não restaurar a reserva.
+            marcarResultadoDefinido();
+
             // Map event type codes
             // 1 - AUTORIZADA, 2 - REJEITADA, 3 - CANCELADA, 4 - CANCELAMENTO REJEITADO, 5 - CARTA CORRECAO
             string tipoEvento = isError ? "2" : "1";
@@ -456,6 +792,214 @@ namespace GrupoTecnofix_Api.BLL.Services
             await _repo.SaveAsync(ct);
         }
 
+        private static readonly HashSet<string> StatusNaoTransmitida = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "RASCUNHO", "DIGITADA", "SALVO", "PREVIEW_PENDENTE", "PREVIEW_GERADO", "VALIDADA"
+        };
+
+        private static string MensagemFalhaIntegracao(int httpStatus) => httpStatus switch
+        {
+            402 => "Créditos ou cota da NFE API insuficientes.",
+            429 => "Limite de requisições da NFE API atingido. Aguarde alguns segundos e tente novamente.",
+            401 or 403 => "Credenciais/permissões da integração com a NFE API inválidas. Contate o suporte.",
+            _ => "A NFE API não respondeu corretamente. Tente novamente em instantes."
+        };
+
+        private async Task<string> ObterCnpjEmpresaAsync(CancellationToken ct)
+        {
+            var empresa = await _empresaService.GetAsync(null, ct);
+            var cnpj = Regex.Replace(empresa?.Cnpj ?? string.Empty, "\\D", string.Empty);
+            if (string.IsNullOrEmpty(cnpj))
+                throw new ConflictException("CNPJ da empresa não cadastrado.");
+            return cnpj;
+        }
+
+        // Falha de rede/timeout vira ConflictException (não assume nada sobre o estado da nota).
+        private static async Task<HttpResponseMessage> ChamarAcbrAsync(Func<Task<HttpResponseMessage>> chamada, CancellationToken ct)
+        {
+            try
+            {
+                return await chamada();
+            }
+            catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+            {
+                throw new ConflictException("Falha de comunicação com a NFE API. Tente novamente em instantes.");
+            }
+        }
+
+        private static string? JsonStr(JsonElement obj, string name) =>
+            obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String
+                ? p.GetString() : null;
+
+        private static DateTime? JsonDate(JsonElement obj, string name) =>
+            DateTime.TryParse(JsonStr(obj, name), out var d) ? d : null;
+
+        public async Task<SefazStatusDto> ObterStatusSefazAsync(CancellationToken ct)
+        {
+            var cnpj = await ObterCnpjEmpresaAsync(ct);
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
+            var client = _httpFactory.CreateClient("AcbrApi");
+
+            using var response = await ChamarAcbrAsync(
+                () => client.GetAsync($"api/nfe/{empresaKey}/sefaz/status?cpfCnpj={cnpj}", ct), ct);
+
+            if (!response.IsSuccessStatusCode)
+                throw new ConflictException(MensagemFalhaIntegracao((int)response.StatusCode));
+
+            var body = await response.Content.ReadAsStringAsync(ct);
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var r = doc.RootElement;
+                return new SefazStatusDto
+                {
+                    Autorizador = JsonStr(r, "autorizador") ?? string.Empty,
+                    Ambiente = JsonStr(r, "ambiente") ?? string.Empty,
+                    CodigoStatus = r.TryGetProperty("codigo_status", out var cs) && cs.TryGetInt32(out var csv) ? csv : 0,
+                    MotivoStatus = JsonStr(r, "motivo_status") ?? string.Empty,
+                    DataHoraConsulta = JsonDate(r, "data_hora_consulta"),
+                    TempoMedioResposta = r.TryGetProperty("tempo_medio_resposta", out var tm) && tm.TryGetInt32(out var tmv) ? tmv : null
+                };
+            }
+            catch (JsonException)
+            {
+                throw new ConflictException("Resposta inválida da NFE API ao consultar o status da SEFAZ.");
+            }
+        }
+
+        public async Task<NotaFiscalAtualizarSituacaoResponseDto> AtualizarSituacaoAsync(long idNotaFiscal, CancellationToken ct)
+        {
+            var nota = await _repo.GetByIdForUpdateAsync(idNotaFiscal, ct);
+            if (nota is null)
+                throw new KeyNotFoundException("Nota fiscal não encontrada.");
+
+            var statusLocal = (nota.Status ?? string.Empty).Trim().ToUpperInvariant();
+            var temIdNfe = !string.IsNullOrWhiteSpace(nota.IdNfe);
+
+            if (!temIdNfe && StatusNaoTransmitida.Contains(statusLocal))
+                throw new ConflictException("Nota ainda não foi transmitida.");
+
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
+            var client = _httpFactory.CreateClient("AcbrApi");
+
+            NotaFiscalAtualizarSituacaoResponseDto SemAlteracao(string msg) =>
+                new() { Status = nota.Status ?? string.Empty, Alterou = false, Mensagem = msg };
+
+            string? corpo = null;
+            JsonDocument? docItem = null;
+
+            try
+            {
+                if (temIdNfe)
+                {
+                    using var resp = await ChamarAcbrAsync(
+                        () => client.GetAsync($"api/nfe/{empresaKey}/{Uri.EscapeDataString(nota.IdNfe!)}", ct), ct);
+
+                    if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+                        return SemAlteracao("Nota não localizada na NFE API.");
+                    if (!resp.IsSuccessStatusCode)
+                        throw new ConflictException(MensagemFalhaIntegracao((int)resp.StatusCode));
+
+                    corpo = await resp.Content.ReadAsStringAsync(ct);
+                    docItem = JsonDocument.Parse(corpo);
+                }
+                else
+                {
+                    var cnpj = await ObterCnpjEmpresaAsync(ct);
+                    var ambiente = _configuration.GetSection("AcbrApi")["Ambiente"] ?? "homologacao";
+                    var filtro = new { Top = 100, Skip = 0, CpfCnpj = cnpj, Ambiente = ambiente };
+
+                    using var resp = await ChamarAcbrAsync(
+                        () => client.PostAsJsonAsync($"api/nfe/{empresaKey}/listar", filtro, ct), ct);
+
+                    if (!resp.IsSuccessStatusCode)
+                        throw new ConflictException(MensagemFalhaIntegracao((int)resp.StatusCode));
+
+                    var lista = await resp.Content.ReadAsStringAsync(ct);
+                    using var docLista = JsonDocument.Parse(lista);
+                    var referencia = $"NF-{nota.NumeroNota}";
+
+                    if (docLista.RootElement.ValueKind == JsonValueKind.Object &&
+                        docLista.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var it in data.EnumerateArray())
+                        {
+                            if (string.Equals(JsonStr(it, "referencia"), referencia, StringComparison.OrdinalIgnoreCase))
+                            {
+                                corpo = it.GetRawText();
+                                docItem = JsonDocument.Parse(corpo);
+                                break;
+                            }
+                        }
+                    }
+
+                    if (docItem is null)
+                        return SemAlteracao("Nota não localizada na NFE API.");
+                }
+
+                var item = docItem.RootElement;
+                var decisao = NotaFiscalSituacaoMapper.Decidir(JsonStr(item, "status"), nota.Status);
+
+                if (!decisao.Alterou)
+                    return SemAlteracao(decisao.Mensagem);
+
+                var id = JsonStr(item, "id");
+                if (!string.IsNullOrWhiteSpace(id) && string.IsNullOrWhiteSpace(nota.IdNfe)) nota.IdNfe = id;
+
+                string? motivo = null;
+                if (item.TryGetProperty("autorizacao", out var auth) && auth.ValueKind == JsonValueKind.Object)
+                {
+                    motivo = JsonStr(auth, "motivo_status");
+                    if (decisao.NovoStatus == "AUTORIZADA")
+                    {
+                        var protocolo = JsonStr(auth, "numero_protocolo");
+                        if (!string.IsNullOrWhiteSpace(protocolo)) nota.ProtocoloAutorizacao = protocolo;
+                        var dataAut = JsonDate(auth, "data_evento");
+                        if (dataAut.HasValue) nota.DataAutorizacao = dataAut.Value;
+                    }
+                }
+
+                if (decisao.NovoStatus == "AUTORIZADA")
+                {
+                    var chave = JsonStr(item, "chave");
+                    if (!string.IsNullOrWhiteSpace(chave)) nota.ChaveAcesso = chave;
+                }
+
+                var agora = DateTime.Now;
+                nota.Status = decisao.NovoStatus;
+                if (decisao.NovoStatus == "CANCELADA") nota.DataCancelamento = agora;
+                nota.DataAlteracao = agora;
+                nota.EnsureUpdateAudit(_currentUser);
+
+                string? usuario = null;
+                try { usuario = _currentUser.GetUsuarioLogadoId().ToString(); } catch (UnauthorizedAccessException) { }
+
+                await _repo.AddEventoAsync(new NotaFiscalEvento
+                {
+                    IdNotaFiscal = nota.IdNotaFiscal,
+                    DataEvento = agora,
+                    TipoEvento = decisao.TipoEvento,
+                    XmlRetorno = corpo,
+                    Usuario = usuario
+                }, ct);
+                await _repo.SaveAsync(ct);
+
+                var mensagem = decisao.NovoStatus == "REJEITADA" && !string.IsNullOrWhiteSpace(motivo)
+                    ? $"{decisao.Mensagem} Motivo: {motivo}"
+                    : decisao.Mensagem;
+
+                return new NotaFiscalAtualizarSituacaoResponseDto { Status = nota.Status, Alterou = true, Mensagem = mensagem };
+            }
+            catch (JsonException)
+            {
+                throw new ConflictException("Resposta inválida da NFE API ao consultar a nota.");
+            }
+            finally
+            {
+                docItem?.Dispose();
+            }
+        }
+
         public Task<NotaFiscalImportacaoPreviewDto> ImportarItensPreviewAsync(
             IFormFile arquivo,
             CancellationToken ct)
@@ -466,6 +1010,26 @@ namespace GrupoTecnofix_Api.BLL.Services
             // Por enquanto retorna estrutura pronta para o front integrar.
 
             return Task.FromResult(result);
+        }
+
+        /// <summary>
+        /// indIEDest do destinatário PJ conforme o cadastro: IE com dígitos = contribuinte (1, envia a IE),
+        /// "ISENTO" = 2, sem IE = não contribuinte (9). Sem IE enviada, a SEFAZ rejeita o indIEDest=1.
+        /// </summary>
+        internal static int ResolverIndIeDest(string? inscricaoEstadual, out string? ieEnvio)
+        {
+            ieEnvio = null;
+            var ie = (inscricaoEstadual ?? string.Empty).Trim();
+
+            if (ie.Equals("ISENTO", StringComparison.OrdinalIgnoreCase))
+                return 2;
+
+            var digitos = Regex.Replace(ie, "\\D", string.Empty);
+            if (digitos.Length == 0)
+                return 9;
+
+            ieEnvio = digitos;
+            return 1;
         }
 
         private async Task<EmitirNfeRequestLocal> BuildEmitirRequestAsync(NotaFiscal nota, CancellationToken ct)
@@ -481,10 +1045,10 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (int.TryParse(nota.Modelo, out var modelo)) req.InfNFe.Ide.mod = modelo;
 
             // Empresa (emitente)
-            var empresa = _empresaService.GetAsync(null, CancellationToken.None).GetAwaiter().GetResult();
+            var empresa = await _empresaService.GetAsync(null, ct);
             if (empresa != null)
             {
-                var munEmp = _municipiosRepo.GetByIdAsync(empresa.IdMunicipio, CancellationToken.None).GetAwaiter().GetResult();
+                var munEmp = await _municipiosRepo.GetByIdAsync(empresa.IdMunicipio, ct);
                 if (munEmp != null)
                 {
                     // cUF is UF code (use CodIbgeUf)
@@ -512,7 +1076,11 @@ namespace GrupoTecnofix_Api.BLL.Services
             }
 
             // required fields to satisfy ACBr validation
-            req.InfNFe.Ide.cNF = new Random().Next(10000000, 99999999).ToString();
+            // cNF (código numérico da chave): determinístico por nota. Aleatório a cada chamada gerava uma chave
+            // de acesso diferente em cada reenvio da mesma nota, derrotando a idempotência.
+            var cNF = 10000000L + (nota.IdNotaFiscal * 2654435761L) % 90000000L;
+            if (cNF == nota.NumeroNota) cNF++; // cNF não pode ser igual ao nNF
+            req.InfNFe.Ide.cNF = cNF.ToString();
             req.InfNFe.Ide.natOp = nota.TipoOperacao ?? "VENDA";
             req.InfNFe.Ide.dhEmi = DateTimeOffset.Now;
             req.InfNFe.Ide.tpNF = 1; // saída
@@ -563,7 +1131,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                 // TipoDestinatario pode ser 'C' cliente ou 'F' fornecedor
                 if ((nota.TipoDestinatario ?? "C").Equals("C", StringComparison.OrdinalIgnoreCase))
                 {
-                    var cliente = _clientesService.GetByIdAsync(nota.IdDestinatario.Value, CancellationToken.None).GetAwaiter().GetResult();
+                    var cliente = await _clientesService.GetByIdAsync(nota.IdDestinatario.Value, ct);
                     if (cliente != null)
                     {
                         req.InfNFe.Dest.xNome = cliente.Nome;
@@ -578,12 +1146,18 @@ namespace GrupoTecnofix_Api.BLL.Services
                             req.InfNFe.Ide.indFinal = 0;
                         }
 
-                        req.InfNFe.Dest.indIEDest = cliente.IdTipodocumento == 2 && cliente.InscricaoEstadual.ToUpper() != "ISENTO" ? 1 : cliente.IdTipodocumento == 2 && cliente.InscricaoEstadual.ToUpper() == "ISENTO" ? 2 : 9; // assume contribuinte com IE por padrão
+                        string? ieCliente = null;
+                        req.InfNFe.Dest.indIEDest = cliente.IdTipodocumento == 2
+                            ? ResolverIndIeDest(cliente.InscricaoEstadual, out ieCliente)
+                            : 9; // pessoa física: não contribuinte
+                        req.InfNFe.Dest.IE = req.InfNFe.Dest.indIEDest == 1 ? ieCliente : null;
+                        // SEFAZ: operação com destinatário não contribuinte deve indicar consumidor final
+                        if (req.InfNFe.Dest.indIEDest == 9) req.InfNFe.Ide.indFinal = 1;
                         if (cliente.Municipio != null)
                         {
                             var mun = cliente.Municipio;
                             // buscar codigo IBGE do municipio
-                            var munEntity = _municipiosRepo.GetByIdAsync(cliente.IdMunicipio, CancellationToken.None).GetAwaiter().GetResult();
+                            var munEntity = await _municipiosRepo.GetByIdAsync(cliente.IdMunicipio, ct);
                             req.InfNFe.Dest.enderDest.xLgr = cliente.Endereco ?? string.Empty;
                             req.InfNFe.Dest.enderDest.nro = cliente.Numero.ToString();
                             req.InfNFe.Dest.enderDest.xBairro = cliente.Bairro ?? string.Empty;
@@ -596,14 +1170,16 @@ namespace GrupoTecnofix_Api.BLL.Services
                 }
                 else
                 {
-                    var forn = _fornecedoresService.GetByIdAsync(nota.IdDestinatario.Value, CancellationToken.None).GetAwaiter().GetResult();
+                    var forn = await _fornecedoresService.GetByIdAsync(nota.IdDestinatario.Value, ct);
                     if (forn != null)
                     {
                         req.InfNFe.Ide.indFinal = 0;
                         req.InfNFe.Dest.xNome = forn.Fantasia ?? forn.RazaoSocial ?? string.Empty;
                         req.InfNFe.Dest.CNPJ = forn.CpfCnpj;
-                        req.InfNFe.Dest.indIEDest = forn.Ie.ToUpper() != "ISENTO" ? 1 : 2; // assume contribuinte com IE por padrão
-                        var munEntity = _municipiosRepo.GetByIdAsync(forn.IdMunicipio, CancellationToken.None).GetAwaiter().GetResult();
+                        req.InfNFe.Dest.indIEDest = ResolverIndIeDest(forn.Ie, out var ieForn);
+                        req.InfNFe.Dest.IE = req.InfNFe.Dest.indIEDest == 1 ? ieForn : null;
+                        if (req.InfNFe.Dest.indIEDest == 9) req.InfNFe.Ide.indFinal = 1;
+                        var munEntity = await _municipiosRepo.GetByIdAsync(forn.IdMunicipio, ct);
                         req.InfNFe.Dest.enderDest.xLgr = forn.Endereco ?? string.Empty;
                         req.InfNFe.Dest.enderDest.nro = forn.Numero ?? string.Empty;
                         req.InfNFe.Dest.enderDest.xBairro = forn.Bairro ?? string.Empty;
@@ -616,9 +1192,12 @@ namespace GrupoTecnofix_Api.BLL.Services
             }
 
             // Items
-            foreach (var it in nota.NotaFiscalItems)
+            // nItem da NF-e: sequencial de 1 a 990 na ordem dos itens (o Item gravado pode vir 0/duplicado).
+            var numeroItem = 0;
+            foreach (var it in nota.NotaFiscalItems.OrderBy(x => x.Item))
             {
-                var prodDto = _produtosService.GetByIdAsync(it.IdProduto, CancellationToken.None).GetAwaiter().GetResult();
+                numeroItem++;
+                var prodDto = await _produtosService.GetByIdAsync(it.IdProduto, ct);
 
                 // Definir unidade tributável igual à unidade comercial, a menos que haja diferença
                 var unidade = prodDto?.Unidade ?? it.Unidade ?? string.Empty;
@@ -631,7 +1210,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
                 var det = new Det
                 {
-                    nItem = it.Item,
+                    nItem = numeroItem,
                     prod = new Prod
                     {
                         cProd = it.IdProduto.ToString(),
@@ -686,7 +1265,6 @@ namespace GrupoTecnofix_Api.BLL.Services
 
                 req.InfNFe.Det.Add(det);
             }
-            Console.WriteLine(JsonSerializer.Serialize(req));
             return req;
         }
 
@@ -696,7 +1274,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (nota is null || string.IsNullOrEmpty(nota.IdNfe))
                 throw new KeyNotFoundException("Nota fiscal não encontrada ou sem IdNfe.");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
             var client = _httpFactory.CreateClient("AcbrApi");
             var response = await client.PostAsJsonAsync($"api/nfe/{empresaKey}/{nota.IdNfe}/cancelamento", request, ct);
             var responseBody = await response.Content.ReadAsStringAsync(ct);
@@ -713,7 +1291,9 @@ namespace GrupoTecnofix_Api.BLL.Services
                 var root = doc.RootElement;
                 if (root.ValueKind == JsonValueKind.Object)
                 {
-                    if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
+                    // Só confirma o cancelamento com HTTP 2xx (a integração repassa o status real da NFE API)
+                    if (response.IsSuccessStatusCode &&
+                        root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String &&
                         st.GetString()?.Equals("registrado", StringComparison.OrdinalIgnoreCase) == true &&
                         root.TryGetProperty("tipo_evento", out var te) && te.ValueKind == JsonValueKind.String &&
                         te.GetString() == "110111")
@@ -724,7 +1304,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                     }
                     if (root.TryGetProperty("error", out var err))
                     {
-                        motivo = err.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+                        motivo = err.ValueKind == JsonValueKind.Object && err.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
                         tipoEvento = "4"; // CANCELAMENTO REJEITADO
                     }
                 }
@@ -780,7 +1360,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (nota is null || string.IsNullOrEmpty(nota.IdNfe))
                 throw new KeyNotFoundException("Nota fiscal não encontrada ou sem IdNfe.");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
             var client = _httpFactory.CreateClient("AcbrApi");
             var response = await client.PostAsJsonAsync($"api/nfe/{empresaKey}/{nota.IdNfe}/carta-correcao", request, ct);
             var responseBody = await response.Content.ReadAsStringAsync(ct);
@@ -857,7 +1437,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (nota is null || string.IsNullOrEmpty(nota.IdNfe))
                 throw new KeyNotFoundException("Nota fiscal não encontrada ou sem IdNfe.");
 
-            var empresaKey = _configuration.GetSection("AcbrApi")["EmpresaKey"] ?? string.Empty;
+            var empresaKey = _configuration.GetAcbrEmpresaKey();
             var client = _httpFactory.CreateClient("AcbrApi");
             var pdfBytes = await client.GetByteArrayAsync($"api/nfe/{empresaKey}/{nota.IdNfe}/carta-correcao/pdf", ct);
             return pdfBytes;

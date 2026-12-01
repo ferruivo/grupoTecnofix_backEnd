@@ -31,7 +31,8 @@ namespace AcbrApi_integration.Services
 
         public async Task<AcbrTokenResponse> AuthenticateAsync(
             string empresaKey,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool forceRefresh = false)
         {
             await _semaphore.WaitAsync(cancellationToken);
 
@@ -40,12 +41,13 @@ namespace AcbrApi_integration.Services
                 // BUSCA CONFIGURAÇÃO DA EMPRESA
                 if (!_options.Empresas.TryGetValue(empresaKey, out var empresa))
                 {
-                    throw new Exception(
+                    throw new AcbrApiException(
+                        StatusCodes.Status400BadRequest,
                         $"Empresa '{empresaKey}' não encontrada no appsettings.");
                 }
 
-                // VERIFICA CACHE
-                if (_tokens.TryGetValue(empresaKey, out var cache))
+                // VERIFICA CACHE (ignorado quando o chamador recebeu 401 com o token em cache)
+                if (!forceRefresh && _tokens.TryGetValue(empresaKey, out var cache))
                 {
                     if (DateTime.UtcNow < cache.ExpiresAtUtc)
                     {
@@ -66,11 +68,11 @@ namespace AcbrApi_integration.Services
                 content.Headers.ContentType =
                     new MediaTypeHeaderValue("application/x-www-form-urlencoded");
 
-                // DEFINE BASE URL DA EMPRESA
-                _httpClient.BaseAddress = new Uri(empresa.AuthBaseUrl);
+                // URL absoluta por empresa: não altera o BaseAddress do HttpClient compartilhado
+                var tokenUri = new Uri(new Uri(empresa.AuthBaseUrl), empresa.TokenEndpoint);
 
                 var response = await _httpClient.PostAsync(
-                    empresa.TokenEndpoint,
+                    tokenUri,
                     content,
                     cancellationToken);
 
@@ -79,10 +81,10 @@ namespace AcbrApi_integration.Services
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    throw new Exception(
-                        $"Erro ao autenticar na ACBr API. " +
-                        $"Status: {(int)response.StatusCode}. " +
-                        $"Retorno: {responseBody}");
+                    throw new AcbrApiException(
+                        (int)response.StatusCode,
+                        $"Erro ao autenticar na NFE API. Status: {(int)response.StatusCode}.",
+                        responseBody);
                 }
 
                 var token = JsonSerializer.Deserialize<AcbrTokenResponse>(
@@ -95,8 +97,9 @@ namespace AcbrApi_integration.Services
                 if (token == null ||
                     string.IsNullOrWhiteSpace(token.AccessToken))
                 {
-                    throw new Exception(
-                        "Token inválido retornado pela ACBr API.");
+                    throw new AcbrApiException(
+                        StatusCodes.Status502BadGateway,
+                        "Token inválido retornado pela NFE API.");
                 }
 
                 // SALVA CACHE
@@ -104,9 +107,10 @@ namespace AcbrApi_integration.Services
                 {
                     Token = token,
 
-                    // margem de segurança de 5 minutos
+                    // margem de segurança de até 5 min, limitada à metade da validade
+                    // (evita token "já expirado" no cache e um pedido de token por requisição)
                     ExpiresAtUtc = DateTime.UtcNow.AddSeconds(
-                        token.ExpiresIn - 300)
+                        token.ExpiresIn - Math.Min(300, token.ExpiresIn / 2))
                 };
 
                 return token;

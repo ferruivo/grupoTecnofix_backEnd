@@ -1,4 +1,4 @@
-﻿namespace GrupoTecnofix_Api.Dtos.Estoque
+namespace GrupoTecnofix_Api.Dtos.Estoque
 {
     public class EstornarLiberacaoResponseDto
     {

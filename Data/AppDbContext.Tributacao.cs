@@ -1,0 +1,49 @@
+using GrupoTecnofix_Api.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace GrupoTecnofix_Api.Data;
+
+// Parte NÃO scaffoldada do contexto (ver Scripts/SQL/20261130_tributacao_parametros.sql).
+// Chamada por OnModelCreatingPartial em AppDbContext.ConsumoLoteEtiqueta.cs (só pode haver uma implementação do método parcial).
+public partial class AppDbContext
+{
+    public virtual DbSet<TributacaoExcecaoProduto> TributacaoExcecoesProduto { get; set; }
+    public virtual DbSet<TributacaoMva> TributacaoMvas { get; set; }
+    public virtual DbSet<TributacaoClienteSt> TributacaoClientesSt { get; set; }
+
+    private static void ConfigurarTributacao(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TributacaoExcecaoProduto>(e =>
+        {
+            e.HasKey(x => x.IdTributacaoExcecaoProduto).HasName("PK_TRIBUTACAO_EXCECAO_PRODUTO");
+            e.ToTable("TRIBUTACAO_EXCECAO_PRODUTO");
+            e.Property(x => x.IdTributacaoExcecaoProduto).HasColumnName("ID_TRIBUTACAO_EXCECAO_PRODUTO");
+            e.Property(x => x.CodigoProduto).HasMaxLength(40).IsUnicode(false).HasColumnName("CODIGO_PRODUTO");
+            e.Property(x => x.CstPis).HasMaxLength(3).IsUnicode(false).HasColumnName("CST_PIS");
+            e.Property(x => x.CstCofins).HasMaxLength(3).IsUnicode(false).HasColumnName("CST_COFINS");
+            e.Property(x => x.Observacao).HasMaxLength(200).IsUnicode(false).HasColumnName("OBSERVACAO");
+            e.Property(x => x.Ativo).HasColumnName("ATIVO");
+        });
+
+        modelBuilder.Entity<TributacaoMva>(e =>
+        {
+            e.HasKey(x => x.IdTributacaoMva).HasName("PK_TRIBUTACAO_MVA");
+            e.ToTable("TRIBUTACAO_MVA");
+            e.Property(x => x.IdTributacaoMva).HasColumnName("ID_TRIBUTACAO_MVA");
+            e.Property(x => x.Uf).HasMaxLength(2).IsFixedLength().IsUnicode(false).HasColumnName("UF");
+            e.Property(x => x.Ncm).HasMaxLength(10).IsUnicode(false).HasColumnName("NCM");
+            e.Property(x => x.Mva).HasColumnType("decimal(9, 4)").HasColumnName("MVA");
+            e.Property(x => x.IcmsInterno).HasColumnType("decimal(9, 4)").HasColumnName("ICMS_INTERNO");
+            e.Property(x => x.IcmsInterestadual).HasColumnType("decimal(9, 4)").HasColumnName("ICMS_INTERESTADUAL");
+            e.Property(x => x.Ativo).HasColumnName("ATIVO");
+        });
+
+        modelBuilder.Entity<TributacaoClienteSt>(e =>
+        {
+            e.HasKey(x => x.IdCliente).HasName("PK_TRIBUTACAO_CLIENTE_ST");
+            e.ToTable("TRIBUTACAO_CLIENTE_ST");
+            e.Property(x => x.IdCliente).ValueGeneratedNever().HasColumnName("ID_CLIENTE");
+            e.Property(x => x.Ativo).HasColumnName("ATIVO");
+        });
+    }
+}

@@ -7,6 +7,7 @@ using GrupoTecnofix_Api.Dtos.Usuario;
 using GrupoTecnofix_Api.Dtos.Vendedor;
 using GrupoTecnofix_Api.Models;
 using GrupoTecnofix_Api.Utils;
+using GrupoTecnofix_Api.Utils.Tributacao;
 
 namespace GrupoTecnofix_Api.BLL.Services
 {
@@ -48,6 +49,8 @@ namespace GrupoTecnofix_Api.BLL.Services
         {
             var e = await _repo.GetByIdAsync(id, ct);
             if (e is null) throw new KeyNotFoundException("Empresa não encontrada.");
+
+            dto.Regime = RegimeEmpresaValidator.Validar(dto.Regime, dto.AliquotaRecIcms);
 
             try
             {

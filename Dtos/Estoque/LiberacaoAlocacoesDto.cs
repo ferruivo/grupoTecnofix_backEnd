@@ -1,4 +1,4 @@
-﻿namespace GrupoTecnofix_Api.Dtos.Estoque
+namespace GrupoTecnofix_Api.Dtos.Estoque
 {
     public class LiberacaoAlocacoesDto
     {
@@ -12,6 +12,7 @@
 
     public class LiberacaoAlocacaoDto
     {
+        public int IdConsumolote { get; set; }
         public int IdLote { get; set; }
         public string NumeroLote { get; set; } = string.Empty;
         public decimal Quantidade { get; set; }

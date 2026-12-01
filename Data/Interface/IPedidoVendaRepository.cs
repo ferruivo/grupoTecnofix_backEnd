@@ -19,10 +19,9 @@ namespace GrupoTecnofix_Api.Data.Interface
             int page,
             int pageSize,
             CancellationToken ct);
-        Task<LiberarPendenteResponseDto> LiberarPendenteAsync(LiberarPendenteRequestDto dto, int? idUsuario, CancellationToken ct);
         Task<List<LiberacaoAlocacoesDto>> GetAlocacoesLiberadasAsync(int idPedidoVenda,int? item,CancellationToken ct);
-        Task<EstornarLiberacaoResponseDto> EstornarLiberacaoAsync(EstornarLiberacaoRequestDto dto,CancellationToken ct);
-        Task <ExpedicaoConsumoLoteDto> GetExpedicaoConsumoLoteAsync(int idCliente, CancellationToken ct);
+        /// <param name="statusConsumo">ConsumoLoteStatus.Liberado (ordem de expedição) ou Separado (itens a faturar).</param>
+        Task<ExpedicaoConsumoLoteDto?> GetExpedicaoConsumoLoteAsync(int idCliente, long statusConsumo, CancellationToken ct);
         Task<List<PedidoVendaDisponivelDto>> GetDisponiveisAsync(long? idProduto, long? idCliente, CancellationToken ct);
     }
 }

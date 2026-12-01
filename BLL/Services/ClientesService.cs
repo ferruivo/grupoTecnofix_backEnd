@@ -48,6 +48,9 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task<int> CreateAsync(ClienteCreateUpdate dto, CancellationToken ct)
         {
+            await ValidarCondicaoPagamentoAsync(dto, ct);
+            await ValidarDocumentoDuplicadoAsync(dto, null, ct);
+
             var cli = _mapper.Map<Cliente>(dto);
             cli.EnsureCreationAudit(_currentUser);
 
@@ -62,10 +65,41 @@ namespace GrupoTecnofix_Api.BLL.Services
             var c = await _repo.GetByIdAsync(id, ct);
             if (c is null) throw new KeyNotFoundException("Cliente não encontrado.");
 
+            await ValidarCondicaoPagamentoAsync(dto, ct);
+            await ValidarDocumentoDuplicadoAsync(dto, id, ct);
+
             _mapper.Map(dto, c);
             c.EnsureUpdateAudit(_currentUser);
 
             await _repo.SaveAsync(ct);
+        }
+
+        public const string MsgCondicaoObrigatoria = "Condição de pagamento é obrigatória.";
+        public const string MsgCondicaoInexistente = "Condição de pagamento informada não existe.";
+
+        /// <summary>Função pura: exige condição de pagamento informada (> 0). Lança BadRequestException (400).</summary>
+        public static void ValidarCondicaoInformada(int? idPagamento)
+        {
+            if (idPagamento is null || idPagamento <= 0)
+                throw new BadRequestException(MsgCondicaoObrigatoria);
+        }
+
+        private async Task ValidarCondicaoPagamentoAsync(ClienteCreateUpdate dto, CancellationToken ct)
+        {
+            ValidarCondicaoInformada(dto.IdPagamento);
+            if (!await _repo.ExisteCondicaoPagamentoAsync(dto.IdPagamento!.Value, ct))
+                throw new BadRequestException(MsgCondicaoInexistente);
+        }
+
+        private async Task ValidarDocumentoDuplicadoAsync(ClienteCreateUpdate dto, int? excludeId, CancellationToken ct)
+        {
+            var cnpj = DocumentoUtils.OnlyDigits(dto.Cnpj);
+            if (!string.IsNullOrEmpty(cnpj) && await _repo.ExisteCnpjAsync(cnpj, excludeId, ct))
+                throw new ConflictException("Já existe um cliente cadastrado com este CNPJ.");
+
+            var cpf = DocumentoUtils.OnlyDigits(dto.Cpf);
+            if (!string.IsNullOrEmpty(cpf) && await _repo.ExisteCpfAsync(cpf, excludeId, ct))
+                throw new ConflictException("Já existe um cliente cadastrado com este CPF.");
         }
 
         public async Task<List<OrigemCadastroDto>> GetListOrigemAsync(string? search, CancellationToken ct)

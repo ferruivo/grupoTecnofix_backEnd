@@ -48,7 +48,12 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task<int> CreateAsync(ProdutoCreateUpdate dto, CancellationToken ct)
         {
+            await ValidarCodigoDuplicadoAsync(dto, null, ct);
+
+            ValidarFatorEmbalagem(dto);
+
             var p = _mapper.Map<Produto>(dto);
+            p.FatorEmbalagem = dto.FatorEmbalagem ?? FatorEmbalagemPadrao;
 
             p.EnsureCreationAudit(_currentUser);
 
@@ -58,15 +63,39 @@ namespace GrupoTecnofix_Api.BLL.Services
             return p.IdProduto;
         }
 
+        private const int FatorEmbalagemPadrao = 9999;
+        private const int FatorEmbalagemMax = 9999;
+
+        private static void ValidarFatorEmbalagem(ProdutoCreateUpdate dto)
+        {
+            if (dto.FatorEmbalagem is { } f && (f < 1 || f > FatorEmbalagemMax))
+                throw new BadRequestException("A embalagem padrão deve estar entre 1 e 9999.");
+        }
+
         public async Task UpdateAsync(int id, ProdutoCreateUpdate dto, CancellationToken ct)
         {
             var p = await _repo.GetByIdAsync(id, ct);
             if (p is null) throw new KeyNotFoundException("Produto não encontrado.");
 
+            ValidarFatorEmbalagem(dto);
+            await ValidarCodigoDuplicadoAsync(dto, id, ct);
+
+            var fatorAtual = p.FatorEmbalagem;
             _mapper.Map(dto, p);
+            if (dto.FatorEmbalagem is null && fatorAtual <= 0)
+                throw new BadRequestException("Este produto está sem embalagem padrão. Informe a embalagem padrão (entre 1 e 9999) para salvar.");
+            p.FatorEmbalagem = dto.FatorEmbalagem ?? fatorAtual;
             p.EnsureUpdateAudit(_currentUser);
 
             await _repo.SaveAsync(ct);
+        }
+
+        private async Task ValidarCodigoDuplicadoAsync(ProdutoCreateUpdate dto, int? excludeId, CancellationToken ct)
+        {
+            var codigo = dto.Codigo?.Trim();
+            if (codigo != null) dto.Codigo = codigo; // grava exatamente o que foi validado
+            if (!string.IsNullOrEmpty(codigo) && await _repo.ExisteCodigoAsync(codigo, excludeId, ct))
+                throw new ConflictException("Já existe um produto cadastrado com este código.");
         }
 
         public async Task<byte[]> ExportListToExcelAsync(IEnumerable<ProdutoListDto> list, CancellationToken ct)
@@ -99,6 +128,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task<int> CreateAsync(PrecoVendaCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarPreco(dto.Preco);
             var p = _mapper.Map<Precovendum>(dto);
 
             p.EnsureCreationAudit(_currentUser);
@@ -109,8 +139,14 @@ namespace GrupoTecnofix_Api.BLL.Services
             return p.IdProduto;
         }
 
+        private static void ValidarPreco(decimal preco)
+        {
+            if (preco <= 0) throw new BadRequestException("O preço deve ser maior que zero.");
+        }
+
         public async Task UpdateAsync(int id, PrecoVendaCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarPreco(dto.Preco);
             var p = await _repo.GetPrecoVendaByIdAsync(id, ct);
             if (p is null) throw new KeyNotFoundException("Preço venda não encontrado.");
 
@@ -122,23 +158,31 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task UpdatePrecoVendaGeral(PrecoVendaReajusteGeralDto dto, CancellationToken ct)
         {
-            var p = await _repo.GetPrecoVendaByIdAsync(dto.Id_Cliente, ct);
-            if (p is null) throw new KeyNotFoundException("Preço venda não encontrado.");
+            var lista = await _repo.GetPrecosVendaTrackedByClienteAsync(dto.IdCliente, ct);
+            if (lista.Count == 0) throw new KeyNotFoundException("Preço venda não encontrado.");
 
-            var listPv = await _repo.GetListPrecoVendaAsync(p.IdCliente, ct);
+            // Valida tudo antes de alterar qualquer item
+            var novos = lista.Select(p => CalcularReajuste(p.Preco, dto.Porcentagem)).ToList();
 
-            foreach (var item in listPv) 
+            for (var i = 0; i < lista.Count; i++)
             {
-                _mapper.Map(item, p);
-
-                p.Precoantigo = item.Precoantigo;
-                p.Preco = item.Preco * dto.Porcentagem;
+                var p = lista[i];
+                p.Precoantigo = p.Preco;
+                p.Preco = novos[i];
+                if (!string.IsNullOrWhiteSpace(dto.Obs)) p.Obs = dto.Obs;
                 p.DataAlteracao = DateTime.Now;
                 p.EnsureUpdateAudit(_currentUser);
-
-                await _repo.SaveAsync(ct);
             }
 
+            await _repo.SaveAsync(ct);
+        }
+
+        // Percentual: 10 = +10%, -5 = -5%. Precisão da coluna: decimal(16,5).
+        private static decimal CalcularReajuste(decimal precoAtual, decimal percentual)
+        {
+            var novo = Math.Round(precoAtual * (1 + percentual / 100m), 5, MidpointRounding.AwayFromZero);
+            ValidarPreco(novo);
+            return novo;
         }
 
         public async Task<byte[]> ExportPrecoVendaToExcelAsync(int idCliente, CancellationToken ct)
@@ -178,6 +222,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task<int> CreateAsync(PrecoCompraCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarPreco(dto.Preco);
             var p = _mapper.Map<Precocompra>(dto);
 
             p.EnsureCreationAudit(_currentUser);
@@ -190,6 +235,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task UpdateAsync(int id, PrecoCompraCreateUpdateDto dto, CancellationToken ct)
         {
+            ValidarPreco(dto.Preco);
             var p = await _repo.GetPrecoCompraByIdAsync(id, ct);
             if (p is null) throw new KeyNotFoundException("Preço compra não encontrado.");
 
@@ -201,23 +247,22 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task UpdatePrecoCompraGeral(PrecoCompraReajusteGeralDto dto, CancellationToken ct)
         {
-            var p = await _repo.GetPrecoCompraByIdAsync(dto.Id_Fornecedor, ct);
-            if (p is null) throw new KeyNotFoundException("Preço compra não encontrado.");
+            var lista = await _repo.GetPrecosCompraTrackedByFornecedorAsync(dto.IdFornecedor, ct);
+            if (lista.Count == 0) throw new KeyNotFoundException("Preço compra não encontrado.");
 
-            var listPv = await _repo.GetListPrecoCompraAsync(p.IdFornecedor, ct);
+            var novos = lista.Select(p => CalcularReajuste(p.Preco, dto.Porcentagem)).ToList();
 
-            foreach (var item in listPv)
+            for (var i = 0; i < lista.Count; i++)
             {
-                _mapper.Map(item, p);
-
-                p.Precoantigo = item.Precoantigo;
-                p.Preco = item.Preco * dto.Porcentagem;
+                var p = lista[i];
+                p.Precoantigo = p.Preco;
+                p.Preco = novos[i];
+                if (!string.IsNullOrWhiteSpace(dto.Obs)) p.Obs = dto.Obs;
                 p.DataAlteracao = DateTime.Now;
                 p.EnsureUpdateAudit(_currentUser);
-
-                await _repo.SaveAsync(ct);
             }
 
+            await _repo.SaveAsync(ct);
         }
 
         public async Task<byte[]> ExportPrecoCompraToExcelAsync(int idFornecedor, CancellationToken ct)

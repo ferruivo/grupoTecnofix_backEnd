@@ -31,9 +31,19 @@ namespace GrupoTecnofix_Api.Controllers
         [Authorize(Policy = "alocacaomaterial.create")]
         public async Task<ActionResult<List<AlocacaoMaterialListDto>>> SalvarAlocacoes([FromBody] AlocacaoMaterialSalvarDto dto,CancellationToken ct)
         {
-            var result = await _service.SalvarAlocacoesAsync(dto, ct);
-
-            return Ok(result);
+            try
+            {
+                var result = await _service.SalvarAlocacoesAsync(dto, ct);
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return UnprocessableEntity(new { message = ex.Message });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
         }
     }
 }

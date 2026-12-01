@@ -12,7 +12,9 @@ namespace GrupoTecnofix_Api.Mappings
             CreateMap<ProdutoDto, Produto>();
             CreateMap<Produto, ProdutoDto>();
 
-            CreateMap<ProdutoCreateUpdate, Produto>();
+            // FatorEmbalagem é tratado no ProdutosService (default 9999 / preserva valor atual)
+            CreateMap<ProdutoCreateUpdate, Produto>()
+                .ForMember(d => d.FatorEmbalagem, o => o.Ignore());
             CreateMap<Produto, ProdutoCreateUpdate>();
         }
     }

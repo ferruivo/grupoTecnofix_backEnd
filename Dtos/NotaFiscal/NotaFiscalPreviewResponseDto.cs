@@ -29,7 +29,16 @@
 
         public decimal ValorNota { get; set; }
 
+        // Informa se IBS/CBS/IS foram somados em ValorNota (false em 2026).
+        public bool IbsCbsCompoeTotal { get; set; }
+
         public List<string> Alertas { get; set; } = new();
+
+        // Avisos do motor de tributação (parâmetros ausentes, regras a confirmar etc.).
+        public List<string> Avisos { get; set; } = new();
+
+        // SIMPLES | PRESUMIDO | REAL (regime efetivamente aplicado).
+        public string? RegimeTributario { get; set; }
     }
 
     public class NotaFiscalPreviewItemResponseDto
@@ -54,6 +63,13 @@
         public decimal ValorDesconto { get; set; }
         public decimal ValorTotal { get; set; }
 
+        // Frete/seguro/despesas do item já com o rateio do cabeçalho.
+        public decimal ValorFrete { get; set; }
+        public decimal ValorSeguro { get; set; }
+        public decimal ValorOutrasDespesas { get; set; }
+
+        // vICMSDeson (Suframa). Sem coluna no Model: também vai em Observacao do tributo ICMS.
+        public decimal ValorDesoneracaoIcms { get; set; }
 
         public List<NotaFiscalPreviewTributoDto> Tributos { get; set; } = new();
     }
@@ -64,6 +80,8 @@
         public string? Cst { get; set; }
         public string? Csosn { get; set; }
         public string? CClassTrib { get; set; }
+        public string? CodigoBeneficioFiscal { get; set; }
+        public string? Observacao { get; set; }
 
         public decimal BaseCalculo { get; set; }
         public decimal Aliquota { get; set; }
