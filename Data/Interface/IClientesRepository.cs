@@ -14,6 +14,9 @@ namespace GrupoTecnofix_Api.Data.Interface
         Task<ClienteDefaultsDto?> GetDefaultsByIdAsync(int id, CancellationToken ct);
         Task AddAsync(Cliente entity, CancellationToken ct);
         Task SaveAsync(CancellationToken ct);
+        Task<bool> ExisteCnpjAsync(string cnpj, int? excludeId, CancellationToken ct);
+        Task<bool> ExisteCpfAsync(string cpf, int? excludeId, CancellationToken ct);
+        Task<bool> ExisteCondicaoPagamentoAsync(int idCondicaoPagamento, CancellationToken ct);
 
         Task<List<OrigemCadastroDto>> GetListOrigemAsync(string? search, CancellationToken ct);
         Task<List<TipoDocumentoDto>> GetListTipoDocumentoAsync(string? search, CancellationToken ct);

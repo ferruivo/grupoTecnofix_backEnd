@@ -3,6 +3,7 @@ using GrupoTecnofix_Api.BLL.Interfaces;
 using GrupoTecnofix_Api.Data.Interface;
 using GrupoTecnofix_Api.Dtos.Especificacao;
 using GrupoTecnofix_Api.Models;
+using GrupoTecnofix_Api.Utils;
 
 namespace GrupoTecnofix_Api.BLL.Services
 {
@@ -27,6 +28,9 @@ namespace GrupoTecnofix_Api.BLL.Services
                 return;
 
             foreach (var dto in items)
+                ValidarFaixa(dto);
+
+            foreach (var dto in items)
             {
                 var existing = await _repo.GetByLoteEspecificacaoAsync(idLote, dto.IdEspecificacao, ct);
                 if (existing is null)
@@ -38,9 +42,9 @@ namespace GrupoTecnofix_Api.BLL.Services
                 }
                 else
                 {
-                    existing.Minimo = dto.Minimo;
-                    existing.Maximo = dto.Maximo;
-                    existing.Aproximado = dto.Aproximado;
+                    existing.Minimo = DecimalTexto.Format(dto.Minimo);
+                    existing.Maximo = DecimalTexto.Format(dto.Maximo);
+                    existing.Aproximado = DecimalTexto.Format(dto.Aproximado);
                     existing.Observacao = dto.Observacao;
                 }
             }
@@ -64,6 +68,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         public async Task<int> CreateOrUpdateAsync(LoteInspecaoDto dto, CancellationToken ct)
         {
+            ValidarFaixa(dto);
             // ensure especificacao belongs to produto of lote: this check is left minimal (assumes caller ensures lote-product mapping)
             var existing = await _repo.GetByLoteEspecificacaoAsync(dto.IdLote, dto.IdEspecificacao, ct);
             if (existing is null)
@@ -76,13 +81,19 @@ namespace GrupoTecnofix_Api.BLL.Services
             }
             else
             {
-                existing.Minimo = dto.Minimo;
-                existing.Maximo = dto.Maximo;
-                existing.Aproximado = dto.Aproximado;
+                existing.Minimo = DecimalTexto.Format(dto.Minimo);
+                existing.Maximo = DecimalTexto.Format(dto.Maximo);
+                existing.Aproximado = DecimalTexto.Format(dto.Aproximado);
                 existing.Observacao = dto.Observacao;
                 await _repo.SaveAsync(ct);
                 return existing.IdLoteInspecao;
             }
+        }
+
+        private static void ValidarFaixa(LoteInspecaoDto dto)
+        {
+            if (dto.Minimo.HasValue && dto.Maximo.HasValue && dto.Minimo.Value > dto.Maximo.Value)
+                throw new InvalidOperationException("O mínimo não pode ser maior que o máximo.");
         }
 
         public async Task DeleteAsync(int idLoteInspecao, CancellationToken ct)

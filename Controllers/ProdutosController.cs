@@ -91,7 +91,8 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpPut("preco-venda")]
         public async Task<IActionResult> UpdatePrecoVendaGeral([FromBody] PrecoVendaReajusteGeralDto dto, [FromQuery] decimal indiceReajuste, CancellationToken ct)
         {
-            await _service.UpdateAsync(1, new ProdutoCreateUpdate { }, ct);
+            if (dto.Porcentagem == 0) dto.Porcentagem = indiceReajuste;
+            await _service.UpdatePrecoVendaGeral(dto, ct);
             return NoContent();
         }
 
@@ -172,7 +173,8 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpPut("preco-compra")]
         public async Task<IActionResult> UpdatePrecoCompraGeral([FromBody] PrecoCompraReajusteGeralDto dto, [FromQuery] decimal indiceReajuste, CancellationToken ct)
         {
-            await _service.UpdateAsync(1, new ProdutoCreateUpdate { }, ct);
+            if (dto.Porcentagem == 0) dto.Porcentagem = indiceReajuste;
+            await _service.UpdatePrecoCompraGeral(dto, ct);
             return NoContent();
         }
 

@@ -100,17 +100,25 @@ namespace GrupoTecnofix_Api.Data.Repositories
             return _db.Produtos.AddAsync(entity).AsTask();
         }
 
-        public Task SaveAsync(CancellationToken ct)
+        public async Task SaveAsync(CancellationToken ct)
         {
             try
             {
-                return _db.SaveChangesAsync();
+                await _db.SaveChangesAsync(ct);
             }
-            catch (Exception ex)
+            catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException sql
+                                               && (sql.Number == 2601 || sql.Number == 2627))
             {
-                return null;
+                if (sql.Message.Contains("UX_PRODUTOS_CODIGO", StringComparison.OrdinalIgnoreCase))
+                    throw new GrupoTecnofix_Api.Utils.ConflictException("Já existe um produto cadastrado com este código.");
+                throw new GrupoTecnofix_Api.Utils.ConflictException("Já existe um registro cadastrado com estes dados.");
             }
+        }
 
+        public Task<bool> ExisteCodigoAsync(string codigo, int? excludeId, CancellationToken ct)
+        {
+            return _db.Produtos.AsNoTracking()
+                .AnyAsync(p => p.Codigo == codigo && (excludeId == null || p.IdProduto != excludeId), ct);
         }
 
         #region Preço venda
@@ -153,6 +161,12 @@ namespace GrupoTecnofix_Api.Data.Repositories
 
             return items;
         }
+
+        public Task<List<Precovendum>> GetPrecosVendaTrackedByClienteAsync(int idCliente, CancellationToken ct)
+            => _db.Precovenda.Where(x => x.IdCliente == idCliente).ToListAsync(ct);
+
+        public Task<List<Precocompra>> GetPrecosCompraTrackedByFornecedorAsync(int idFornecedor, CancellationToken ct)
+            => _db.Precocompras.Where(x => x.IdFornecedor == idFornecedor).ToListAsync(ct);
 
         public Task<Precovendum?> GetPrecoVendaByIdAsync(int id, CancellationToken ct)
             => _db.Precovenda.FirstOrDefaultAsync(x => x.IdPrecovenda == id, ct);

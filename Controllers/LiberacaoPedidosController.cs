@@ -27,9 +27,9 @@ namespace GrupoTecnofix_Api.Controllers
 
         [HttpGet("lotes/disponiveis")]
         [Authorize(Policy = "liberacaopedidos.create")]
-        public async Task<IActionResult> GetLotesDisponiveis([FromQuery] int idProduto, CancellationToken ct)
+        public async Task<IActionResult> GetLotesDisponiveis([FromQuery] int idProduto, [FromQuery] int? idCliente, CancellationToken ct)
         {
-            var result = await _service.GetLotesDisponiveisAsync(idProduto, ct);
+            var result = await _service.GetLotesDisponiveisAsync(idProduto, idCliente, ct);
             return Ok(result);
         }
 
@@ -37,8 +37,9 @@ namespace GrupoTecnofix_Api.Controllers
         [Authorize(Policy = "liberacaopedidos.create")]
         public async Task<IActionResult> Liberar([FromBody] LiberarPendenteRequestDto dto, CancellationToken ct)
         {
-            var result = await _service.LiberarPendenteAsync(dto, ct);
-            return Ok(result);
+            try { var result = await _service.LiberarPendenteAsync(dto, ct); return Ok(result); }
+            catch (InvalidOperationException ex) { return UnprocessableEntity(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
         }
 
         [HttpGet("liberacao/alocacoes")]
@@ -57,15 +58,18 @@ namespace GrupoTecnofix_Api.Controllers
         [Authorize(Policy = "liberacaopedidos.create")]
         public async Task<IActionResult> Estornar([FromBody] EstornarLiberacaoRequestDto dto, CancellationToken ct)
         {
-            var result = await _service.EstornarLiberacaoAsync(dto, ct);
-            return Ok(result);
+            try { var result = await _service.EstornarLiberacaoAsync(dto, ct); return Ok(result); }
+            catch (InvalidOperationException ex) { return UnprocessableEntity(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
         }
 
         [HttpGet("liberacao/alocacoesOrdemExpedicao")]
         [Authorize(Policy = "liberacaopedidos.create")]
-        public async Task<IActionResult> GetAlocacoesOrdemExpedicao([FromQuery] int idCliente, CancellationToken ct)
+        public async Task<IActionResult> GetAlocacoesOrdemExpedicao([FromQuery] int idCliente, [FromQuery] string? situacao, CancellationToken ct)
         {
-            var result = await _service.GetExpedicaoConsumoLoteAsync(idCliente, ct);
+            // situacao: "liberado" (padrao; ordem de expedicao) ou "separado" (itens prontos para faturar na NF)
+            var separado = string.Equals(situacao, "separado", StringComparison.OrdinalIgnoreCase);
+            var result = await _service.GetExpedicaoConsumoLoteAsync(idCliente, separado, ct);
 
             if (result is null)
                 return NotFound(new { message = "Nenhum item liberado para o cliente." });

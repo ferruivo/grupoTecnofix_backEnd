@@ -11,6 +11,7 @@ namespace GrupoTecnofix_Api.Data.Interface
         Task<List<LoteDisponivelDto>> GetLotesDisponiveisAsync(int idProduto,CancellationToken ct);
         Task<List<LoteParametroVendaDto>> GetLotesByIdProdutoAsync(long idProduto, CancellationToken ct);
         Task<EtiquetaProdutoDto> GetLoteEtiquetaByIdAsync(long idLote, CancellationToken ct);
+        Task<Dictionary<int, int>> GetQtdAlocadaPorEtqAsync(int idLote, CancellationToken ct);
         Task<decimal> CountByLoteAsync(long idLote, CancellationToken ct);
     }
 }

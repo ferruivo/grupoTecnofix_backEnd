@@ -1,5 +1,6 @@
 ﻿using GrupoTecnofix_Api.BLL.Interfaces;
 using GrupoTecnofix_Api.Models;
+using GrupoTecnofix_Api.Utils;
 
 namespace GrupoTecnofix_Api.BLL.Services
 {
@@ -79,9 +80,12 @@ namespace GrupoTecnofix_Api.BLL.Services
             {
                 tributo.BaseCalculo = Round2(tributo.BaseCalculo);
 
-                tributo.Valor = Round2(
-                    tributo.BaseCalculo * tributo.Aliquota / 100
-                );
+                // Os valores vêm do motor único (MotorTributario) e podem não ser base x alíquota
+                // (ICMS-ST, crédito do Simples...). Só deriva o valor quando ele não foi informado.
+                var tipoTrib = tributo.TipoTributo?.Trim().ToUpperInvariant();
+                tributo.Valor = tributo.Valor != 0m || tipoTrib is "ICMS_ST" or "ICMS_CRED_SN"
+                    ? Round2(tributo.Valor)
+                    : Round2(tributo.BaseCalculo * tributo.Aliquota / 100);
             }
         }
 
@@ -98,15 +102,17 @@ namespace GrupoTecnofix_Api.BLL.Services
                 item.NotaFiscalItemTributos.Add(new NotaFiscalItemTributo
                 {
                     TipoTributo = "PIS",
+                    Cst = ReformaTributaria.CstPisCofins,
                     BaseCalculo = baseCalc,
-                    Aliquota = 0.65m
+                    Aliquota = ReformaTributaria.AliquotaPis
                 });
 
                 item.NotaFiscalItemTributos.Add(new NotaFiscalItemTributo
                 {
                     TipoTributo = "COFINS",
+                    Cst = ReformaTributaria.CstPisCofins,
                     BaseCalculo = baseCalc,
-                    Aliquota = 3.00m
+                    Aliquota = ReformaTributaria.AliquotaCofins
                 });
 
                 // add IPI if any percentual (simple heuristic: skip if zero)
@@ -216,20 +222,21 @@ namespace GrupoTecnofix_Api.BLL.Services
             nota.ValorIbsMunicipio = Round2(nota.ValorIbsMunicipio);
             nota.ValorIs = Round2(nota.ValorIs);
 
-            nota.ValorNota = Round2(
-                nota.ValorProdutos
-                - nota.ValorDesconto
-                + nota.ValorFrete
-                + nota.ValorSeguro
-                + nota.ValorDespesasAcessorias
-                + nota.ValorIpi
-                + nota.ValorIcmsSt
-                + nota.ValorImportacao
-                + nota.ValorCbs
-                + nota.ValorIbsUf
-                + nota.ValorIbsMunicipio
-                + nota.ValorIs
-            );
+            // Regra única (IBS/CBS/IS só compõem o total a partir de 2027-01-01).
+            nota.ValorNota = ReformaTributaria.CalcularValorTotalNota(
+                nota.DataEmissao,
+                nota.ValorProdutos,
+                nota.ValorDesconto,
+                nota.ValorFrete,
+                nota.ValorSeguro,
+                nota.ValorDespesasAcessorias,
+                nota.ValorIpi,
+                nota.ValorIcmsSt,
+                nota.ValorImportacao,
+                nota.ValorCbs,
+                nota.ValorIbsUf,
+                nota.ValorIbsMunicipio,
+                nota.ValorIs);
         }
 
         private static decimal Round2(decimal value)

@@ -17,5 +17,6 @@
         public string? ObsNf { get; set; }
         public string? ObsEntrada { get; set; }
         public bool? IS_KIT { get; set; }
+        public int FatorEmbalagem { get; set; }
     }
 }

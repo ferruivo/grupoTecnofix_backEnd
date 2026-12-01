@@ -1,0 +1,393 @@
+using GrupoTecnofix_Api.Dtos.NotaFiscal;
+using GrupoTecnofix_Api.Utils;
+using GrupoTecnofix_Api.Utils.Tributacao;
+
+namespace GrupoTecnofix_Api.BLL.Tributacao
+{
+    /// <summary>
+    /// Motor ÚNICO de tributação da NF de saída (Simples, Lucro Presumido, Lucro Real).
+    /// Puro: recebe <see cref="EntradaTributacao"/> e devolve o DTO de preview. Usado por preview, gravação e recálculo.
+    /// Base legal/legado: UComunicaSefaz.pas (~1128-1720), calculaST (UNotaFiscalVenda.pas ~662).
+    ///
+    /// Decisões:
+    ///  - Rateio: frete/seguro/despesas/desconto do cabeçalho que excedem a soma já informada nos itens são
+    ///    rateados proporcionalmente ao valor do produto (qtd x preço), resíduo no último item. Idempotente:
+    ///    se os itens já somam o cabeçalho (nota já gravada), nada é rateado. (O Delphi lançava o frete só no item 1.)
+    ///  - Base do ICMS = qtd x preço - desconto + frete + seguro + despesas (+ IPI se Cliente.IpiBc).
+    ///  - IPI = qtd x preço x % (sem frete, como o Delphi).
+    ///  - PIS/COFINS: base = qtd x preço - desconto - vICMS do item (se PisCofinsExcluiIcmsBase).
+    /// </summary>
+    public static class MotorTributario
+    {
+        private const string SimplesNote = "IBS/CBS no Simples Nacional: calculado sem CST/cClassTrib (como no legado, base = qtd x preço); confirmar a obrigatoriedade para optantes do Simples em 2026.";
+
+        public static NotaFiscalPreviewResponseDto Calcular(EntradaTributacao e)
+        {
+            Validar(e);
+
+            var p = e.Parametros;
+            var simples = p.Regime == RegimeTributario.Simples;
+            var n = e.Itens.Count;
+
+            var res = new NotaFiscalPreviewResponseDto
+            {
+                RegimeTributario = p.Regime.ToString().ToUpperInvariant(),
+                IbsCbsCompoeTotal = ReformaTributaria.IbsCbsCompoeTotal(e.DataEmissao)
+            };
+            res.Avisos.AddRange(e.Avisos);
+
+            var vProd = e.Itens.Select(i => R2(i.Quantidade * i.PrecoUnitario)).ToArray();
+            var desc = Ratear(e.ValorDesconto, e.Itens.Select(i => R2(i.ValorDesconto)).ToArray(), vProd);
+            var frete = Ratear(e.ValorFrete, e.Itens.Select(i => R2(i.ValorFrete)).ToArray(), vProd);
+            var seguro = Ratear(e.ValorSeguro, e.Itens.Select(i => R2(i.ValorSeguro)).ToArray(), vProd);
+            var desp = Ratear(e.ValorDespesasAcessorias, e.Itens.Select(i => R2(i.ValorOutrasDespesas)).ToArray(), vProd);
+
+            for (var k = 0; k < n; k++)
+            {
+                if (desc[k] > vProd[k])
+                    throw new UnprocessableEntityException($"Item {k + 1}: desconto ({desc[k]:N2}) maior que o valor do produto ({vProd[k]:N2}).");
+
+                var it = e.Itens[k];
+                var item = new NotaFiscalPreviewItemResponseDto
+                {
+                    Item = k + 1,
+                    OrigemItem = it.OrigemItem,
+                    IdProduto = it.IdProduto,
+                    CodigoProduto = it.CodigoProduto,
+                    DescricaoProduto = it.DescricaoProduto,
+                    Ncm = it.Ncm,
+                    Cfop = it.Cfop,
+                    Quantidade = it.Quantidade,
+                    PrecoUnitario = it.PrecoUnitario,
+                    ValorProduto = vProd[k],
+                    ValorDesconto = desc[k],
+                    ValorFrete = frete[k],
+                    ValorSeguro = seguro[k],
+                    ValorOutrasDespesas = desp[k]
+                };
+                item.ValorTotal = R2(vProd[k] - desc[k] + frete[k] + seguro[k] + desp[k]);
+
+                CalcularItem(e, it, item, res);
+
+                res.Itens.Add(item);
+                Somar(res, item);
+            }
+
+            // Total de ICMS (vBC/vICMS): Simples zera, exceto naturezas 1 e 5 (Delphi).
+            if (simples && !TributacaoDefaults.NaturezasSimplesMantemTotalIcms.Contains(e.IdNaturezaOperacao))
+            {
+                res.BaseIcms = 0m;
+                res.ValorIcms = 0m;
+            }
+
+            res.ValorFrete = R2(frete.Sum());
+            res.ValorSeguro = R2(seguro.Sum());
+            res.ValorDespesasAcessorias = R2(desp.Sum());
+            res.ValorProdutos = R2(res.ValorProdutos);
+            res.ValorDesconto = R2(res.ValorDesconto);
+
+            if (simples)
+                res.Avisos.Add(SimplesNote);
+            if (res.Itens.Any(i => i.ValorDesoneracaoIcms > 0))
+                res.Avisos.Add("Suframa: vICMSDeson informado nas observações do tributo ICMS (sem coluna no modelo); vNF não deduz a desoneração (como o legado) - confirmar com indDeduzDeson.");
+
+            res.ValorNota = ReformaTributaria.CalcularValorTotalNota(
+                e.DataEmissao,
+                res.ValorProdutos, res.ValorDesconto, res.ValorFrete, res.ValorSeguro, res.ValorDespesasAcessorias,
+                res.ValorIpi, res.ValorIcmsSt, 0m,
+                res.ValorCbs, res.ValorIbsUf, res.ValorIbsMunicipio, res.ValorIs);
+
+            return res;
+        }
+
+        // ---------------------------------------------------------------------------------------------
+
+        private static void CalcularItem(
+            EntradaTributacao e, ItemTributacaoEntrada it, NotaFiscalPreviewItemResponseDto item, NotaFiscalPreviewResponseDto res)
+        {
+            var p = e.Parametros;
+            var dest = e.Destinatario;
+            var simples = p.Regime == RegimeTributario.Simples;
+            var regra = CfopRegrasTributarias.Obter(item.Cfop);
+            var valorItem = item.ValorProduto - item.ValorDesconto; // qtd x preço - desconto
+
+            // ---- IPI (base qtd x preço, sem frete) ----
+            var ipiZera = regra.ZeraIpi || dest.Suframa;
+            var ipiAliq = ipiZera ? 0m : it.PercentualIpi;
+            var ipiBase = ipiZera ? 0m : item.ValorProduto;
+            var vIpi = R2(ipiBase * ipiAliq / 100m);
+            var cstIpi = regra.ZeraIpi ? regra.CstIpi
+                : dest.Suframa ? TributacaoDefaults.CstIpiNaoTributado
+                : it.CstIpi;
+
+            // ---- ICMS ----
+            var icmsBaseBruta = valorItem + item.ValorFrete + item.ValorSeguro + item.ValorOutrasDespesas
+                                + (dest.IpiBaseIcms ? vIpi : 0m);
+
+            var icms = new NotaFiscalPreviewTributoDto { TipoTributo = "ICMS" };
+            var extras = new List<NotaFiscalPreviewTributoDto>();
+            decimal vIcms;
+
+            if (simples)
+            {
+                // Simples: ICMS não destacado; usa CSOSN (nunca CST).
+                if (regra.Csosn900)
+                {
+                    icms.Csosn = TributacaoDefaults.CsosnOutros;
+                    icms.BaseCalculo = R2(icmsBaseBruta);
+                    icms.Aliquota = R4(it.PercentualIcms);
+                    icms.Valor = R2(icmsBaseBruta * it.PercentualIcms / 100m);
+                }
+                else if (SomenteDigitos(dest.Documento).Length == 14)
+                {
+                    icms.Csosn = TributacaoDefaults.CsosnComCredito;
+                    var cred = R2(valorItem * p.AliquotaCreditoSn / 100m);
+                    extras.Add(new NotaFiscalPreviewTributoDto
+                    {
+                        TipoTributo = "ICMS_CRED_SN",
+                        Csosn = TributacaoDefaults.CsosnComCredito,
+                        BaseCalculo = R2(valorItem),
+                        Aliquota = R4(p.AliquotaCreditoSn),
+                        Valor = cred,
+                        Observacao = Inv($"pCredSN={p.AliquotaCreditoSn:0.00##};vCredICMSSN={cred:0.00}")
+                    });
+                }
+                else
+                {
+                    icms.Csosn = TributacaoDefaults.CsosnSemCredito;
+                }
+                vIcms = icms.Valor;
+                item.PercentualIcms = icms.Aliquota;
+            }
+            else
+            {
+                icms.Cst = regra.CstIcms ?? it.CstIcms;
+                if (regra.ZeraIcms)
+                {
+                    icms.BaseCalculo = 0m; icms.Aliquota = 0m; icms.Valor = 0m;
+                }
+                else
+                {
+                    icms.BaseCalculo = R2(icmsBaseBruta);
+                    icms.Aliquota = R4(it.PercentualIcms);
+                    icms.Valor = R2(icmsBaseBruta * it.PercentualIcms / 100m);
+                }
+
+                // ICMS-ST (flag do cliente + MVA para UF/NCM). Fórmula do legado.
+                var avaliaSt = dest.CalculaSt && !regra.ZeraIcms && !dest.Suframa;
+                var mva = avaliaSt ? BuscarMva(e.Mvas, dest.Uf, it.Ncm) : null;
+                if (avaliaSt && mva == null)
+                    res.Avisos.Add($"Item {item.Item}: cliente sujeito a ICMS-ST mas sem MVA para UF {dest.Uf} / NCM {it.Ncm}; ST não calculado.");
+                if (mva != null)
+                {
+                    var baseSt = (valorItem + vIpi) * (1m + mva.Mva / 100m);
+                    var vSt = baseSt * mva.IcmsInterno / 100m - valorItem * mva.IcmsInterestadual / 100m;
+                    icms.Cst = TributacaoDefaults.CstIcmsSt;
+                    extras.Add(new NotaFiscalPreviewTributoDto
+                    {
+                        TipoTributo = "ICMS_ST",
+                        Cst = TributacaoDefaults.CstIcmsSt,
+                        BaseCalculo = R2(baseSt),
+                        Aliquota = R4(mva.IcmsInterno),
+                        Valor = Math.Max(0m, R2(vSt)),
+                        Observacao = Inv($"MVA={mva.Mva:0.00##};ICMS interestadual={mva.IcmsInterestadual:0.00##}")
+                    });
+                }
+
+                // Suframa: ICMS desonerado 7% (CST 40), cBenef; não destaca ICMS.
+                if (dest.Suframa)
+                {
+                    var deson = R2(valorItem * TributacaoDefaults.SuframaAliquotaDesoneracaoIcms / 100m);
+                    icms.Cst = TributacaoDefaults.CstIcmsSuframa;
+                    icms.BaseCalculo = 0m; icms.Aliquota = 0m; icms.Valor = 0m;
+                    icms.CodigoBeneficioFiscal = TributacaoDefaults.SuframaCodigoBeneficio;
+                    icms.Observacao = Inv($"motDesICMS={TributacaoDefaults.SuframaMotivoDesoneracao} (Suframa);indDeduzDeson=1;vICMSDeson={deson:0.00}");
+                    item.ValorDesoneracaoIcms = deson;
+                }
+
+                vIcms = icms.Valor;
+                item.PercentualIcms = icms.Aliquota;
+            }
+
+            item.PercentualIpi = R4(ipiAliq);
+
+            item.Tributos.Add(icms);
+            item.Tributos.AddRange(extras);
+
+            item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "IPI",
+                Cst = cstIpi,
+                BaseCalculo = R2(ipiBase),
+                Aliquota = R4(ipiAliq),
+                Valor = vIpi,
+                Observacao = ipiZera ? "cEnq=" + TributacaoDefaults.CodigoEnquadramentoIpi : null
+            });
+
+            // ---- PIS/COFINS (regime normal) ----
+            if (!simples)
+                AdicionarPisCofins(e, it, item, regra, valorItem, vIcms);
+
+            // ---- IBS/CBS ----
+            AdicionarIbsCbs(p, item, simples);
+        }
+
+        private static void AdicionarPisCofins(
+            EntradaTributacao e, ItemTributacaoEntrada it, NotaFiscalPreviewItemResponseDto item,
+            RegraCfop regra, decimal valorItem, decimal vIcms)
+        {
+            var p = e.Parametros;
+            string cstPis, cstCofins;
+            var aliqPis = 0m; var aliqCofins = 0m; var baseCalc = 0m;
+
+            var excecao = p.Excecoes.FirstOrDefault(x =>
+                string.Equals(x.CodigoProduto?.Trim(), it.CodigoProduto?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            if (!e.NaturezaVenda)
+            {
+                cstPis = cstCofins = TributacaoDefaults.CstPisCofinsOutras;
+            }
+            else if (e.Destinatario.Suframa)
+            {
+                cstPis = cstCofins = TributacaoDefaults.CstPisCofinsSuframa;
+            }
+            else if (excecao != null)
+            {
+                cstPis = excecao.CstPis; cstCofins = excecao.CstCofins;
+            }
+            else if (regra.ZeraPisCofins)
+            {
+                cstPis = cstCofins = regra.CstPisCofins ?? TributacaoDefaults.CstPisCofinsOutras;
+            }
+            else
+            {
+                cstPis = cstCofins = TributacaoDefaults.CstPisCofinsTributado;
+                baseCalc = Math.Max(0m, valorItem - (p.PisCofinsExcluiIcmsBase ? vIcms : 0m));
+                aliqPis = p.AliquotaPis; aliqCofins = p.AliquotaCofins;
+            }
+
+            item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "PIS", Cst = cstPis,
+                BaseCalculo = R2(baseCalc), Aliquota = R4(aliqPis), Valor = R2(baseCalc * aliqPis / 100m)
+            });
+            item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "COFINS", Cst = cstCofins,
+                BaseCalculo = R2(baseCalc), Aliquota = R4(aliqCofins), Valor = R2(baseCalc * aliqCofins / 100m)
+            });
+        }
+
+        private static void AdicionarIbsCbs(ParametrosTributarios p, NotaFiscalPreviewItemResponseDto item, bool simples)
+        {
+            // Normal: base = valor total do item. Simples (legado): CST vazio, base qtd x preço, sem cClassTrib.
+            var baseCalc = simples ? item.ValorProduto : item.ValorTotal;
+            var cst = simples ? null : ReformaTributaria.CstIbsCbs;
+            var cls = simples ? null : ReformaTributaria.CClassTribIbsCbs;
+
+            void Add(string tipo, decimal aliq) => item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = tipo, Cst = cst, CClassTrib = cls,
+                BaseCalculo = R2(baseCalc), Aliquota = R4(aliq), Valor = R2(baseCalc * aliq / 100m)
+            });
+
+            Add("IBS_UF", p.AliquotaIbsUf);
+            Add("IBS_MUN", p.AliquotaIbsMun);
+            Add("CBS", p.AliquotaCbs);
+        }
+
+        private static void Somar(NotaFiscalPreviewResponseDto r, NotaFiscalPreviewItemResponseDto item)
+        {
+            r.ValorProdutos += item.ValorProduto;
+            r.ValorDesconto += item.ValorDesconto;
+
+            foreach (var t in item.Tributos)
+            {
+                switch (t.TipoTributo)
+                {
+                    case "ICMS": r.BaseIcms += t.BaseCalculo; r.ValorIcms += t.Valor; break;
+                    case "ICMS_ST": r.BaseIcmsSt += t.BaseCalculo; r.ValorIcmsSt += t.Valor; break;
+                    case "IPI": r.ValorIpi += t.Valor; break;
+                    case "PIS": r.ValorPis += t.Valor; break;
+                    case "COFINS": r.ValorCofins += t.Valor; break;
+                    case "CBS": r.BaseCbs += t.BaseCalculo; r.ValorCbs += t.Valor; break;
+                    case "IBS_UF": r.BaseIbsUf += t.BaseCalculo; r.ValorIbsUf += t.Valor; break;
+                    case "IBS_MUN": r.BaseIbsMunicipio += t.BaseCalculo; r.ValorIbsMunicipio += t.Valor; break;
+                    case "IS": r.ValorIs += t.Valor; break;
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Distribui o que falta para o total do cabeçalho (cabeçalho - soma dos itens, se positivo) proporcionalmente
+        /// ao peso (valor do produto). Resíduo de arredondamento vai para o último item.
+        /// </summary>
+        public static decimal[] Ratear(decimal totalCabecalho, decimal[] proprios, decimal[] pesos)
+        {
+            var n = proprios.Length;
+            var res = (decimal[])proprios.Clone();
+            var restante = R2(totalCabecalho - proprios.Sum());
+            if (restante <= 0m || n == 0) return res;
+
+            var somaPesos = pesos.Sum();
+            if (somaPesos <= 0m) { res[0] += restante; return res; }
+
+            var acumulado = 0m;
+            for (var k = 0; k < n; k++)
+            {
+                var parte = k == n - 1 ? restante - acumulado : R2(restante * pesos[k] / somaPesos);
+                res[k] += parte;
+                acumulado += parte;
+            }
+            return res;
+        }
+
+        private static MvaInfo? BuscarMva(IReadOnlyList<MvaInfo> mvas, string? uf, string? ncm)
+        {
+            if (string.IsNullOrWhiteSpace(uf) || string.IsNullOrWhiteSpace(ncm)) return null;
+            var ncmDig = SomenteDigitos(ncm);
+            return mvas.FirstOrDefault(m =>
+                string.Equals(m.Uf?.Trim(), uf.Trim(), StringComparison.OrdinalIgnoreCase)
+                && SomenteDigitos(m.Ncm) == ncmDig);
+        }
+
+        private static void Validar(EntradaTributacao e)
+        {
+            if (e.Itens == null || e.Itens.Count == 0)
+                throw new UnprocessableEntityException("Informe ao menos um item para o cálculo dos tributos.");
+
+            static void Neg(decimal v, string campo)
+            {
+                if (v < 0m) throw new UnprocessableEntityException($"{campo} não pode ser negativo.");
+            }
+            Neg(e.ValorFrete, "Frete"); Neg(e.ValorSeguro, "Seguro");
+            Neg(e.ValorDesconto, "Desconto"); Neg(e.ValorDespesasAcessorias, "Despesas acessórias");
+
+            for (var k = 0; k < e.Itens.Count; k++)
+            {
+                var i = e.Itens[k];
+                var pre = $"Item {k + 1}: ";
+                if (i.Quantidade <= 0m) throw new UnprocessableEntityException(pre + "quantidade deve ser maior que zero.");
+                if (i.PrecoUnitario < 0m) throw new UnprocessableEntityException(pre + "preço unitário não pode ser negativo.");
+                if (i.ValorDesconto < 0m || i.ValorFrete < 0m || i.ValorSeguro < 0m || i.ValorOutrasDespesas < 0m)
+                    throw new UnprocessableEntityException(pre + "desconto, frete, seguro e despesas não podem ser negativos.");
+                if (i.PercentualIcms < 0m || i.PercentualIcms > 100m)
+                    throw new UnprocessableEntityException(pre + "percentual de ICMS deve estar entre 0 e 100.");
+                if (i.PercentualIpi < 0m || i.PercentualIpi > 100m)
+                    throw new UnprocessableEntityException(pre + "percentual de IPI deve estar entre 0 e 100.");
+                if (string.IsNullOrWhiteSpace(i.Cfop))
+                    throw new UnprocessableEntityException(pre + "CFOP não informado.");
+            }
+        }
+
+        private static string SomenteDigitos(string? s)
+            => string.IsNullOrEmpty(s) ? string.Empty : new string(s.Where(char.IsDigit).ToArray());
+
+        private static string Inv(FormattableString s) => FormattableString.Invariant(s);
+
+        private static decimal R2(decimal v) => Math.Round(v, 2, MidpointRounding.AwayFromZero);
+        private static decimal R4(decimal v) => Math.Round(v, 4, MidpointRounding.AwayFromZero);
+    }
+}

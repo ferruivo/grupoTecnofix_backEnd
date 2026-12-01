@@ -1,6 +1,8 @@
 ﻿using GrupoTecnofix_Api.Auth;
 using GrupoTecnofix_Api.Dtos.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using LoginRequestDto = GrupoTecnofix_Api.Dtos.Auth.LoginRequestDto;
 using RefreshRequestDto = GrupoTecnofix_Api.Dtos.Auth.RefreshRequestDto;
 
@@ -11,7 +13,29 @@ namespace GrupoTecnofix_Api.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IAuthService _auth;
-        public AuthController(IAuthService auth) => _auth = auth;
+        private readonly IPasswordResetService _reset;
+        public AuthController(IAuthService auth, IPasswordResetService reset)
+        {
+            _auth = auth;
+            _reset = reset;
+        }
+
+        [AllowAnonymous]
+        [EnableRateLimiting("esqueci-senha")]
+        [HttpPost("esqueci-senha")]
+        public async Task<IActionResult> EsqueciSenha([FromBody] EsqueciSenhaRequestDto req, CancellationToken ct)
+        {
+            await _reset.SolicitarAsync(req.Identificador, ct);
+            return Ok(new { message = "Se o cadastro existir, enviaremos as instruções por e-mail." });
+        }
+
+        [AllowAnonymous]
+        [HttpPost("redefinir-senha")]
+        public async Task<IActionResult> RedefinirSenha([FromBody] RedefinirSenhaRequestDto req, CancellationToken ct)
+        {
+            await _reset.RedefinirAsync(req.Token, req.NovaSenha, ct);
+            return Ok(new { message = "Senha redefinida com sucesso." });
+        }
 
         [HttpPost("login")]
         public async Task<ActionResult<TokenResponseDto>> Login([FromBody] LoginRequestDto req)

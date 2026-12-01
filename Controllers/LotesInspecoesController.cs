@@ -36,19 +36,30 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpPost]
         public async Task<IActionResult> CreateOrUpdateBatch([FromRoute] int idLote, [FromBody] LoteInspecaoBatchDto dto, CancellationToken ct = default)
         {
+            // Regra: so lote aguardando inspecao ('I') pode ser alterado. Checado antes de gravar qualquer coisa.
+            var bloqueio = await ValidarLoteEditavelAsync(idLote, ct);
+            if (bloqueio != null) return bloqueio;
+
             // Ensure every item uses the route lote id
             foreach (var it in dto.Items)
                 it.IdLote = idLote;
 
             // create or update all inspecoes
-            await _service.CreateOrUpdateBatchAsync(idLote, dto.Items, dto.StatusLote, ct);
+            try
+            {
+                await _service.CreateOrUpdateBatchAsync(idLote, dto.Items, dto.StatusLote, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return UnprocessableEntity(new { message = ex.Message });
+            }
 
-            // If a lote status was provided, update the lote status
+            // If a lote status was provided, update the lote status (conclusao da inspecao)
             if (!string.IsNullOrWhiteSpace(dto.StatusLote))
             {
                 var lote = await _db.Lotes.FirstOrDefaultAsync(l => l.IdLote == idLote, ct);
                 if (lote == null)
-                    return NotFound("Lote não encontrado.");
+                    return NotFound(new { message = "Lote não encontrado." });
 
                 lote.Status = dto.StatusLote;
                 await _db.SaveChangesAsync(ct);
@@ -61,10 +72,39 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpDelete("{idLoteInspecao:int}")]
         public async Task<IActionResult> Delete([FromRoute] int idLote, [FromRoute] int idLoteInspecao, CancellationToken ct = default)
         {
+            // 404 se o lote nao existe; 404 se a inspecao nao pertence a este lote (o dono e o lote da rota); depois 422 se concluido.
+            var existeLote = await _db.Lotes.AsNoTracking().AnyAsync(l => l.IdLote == idLote, ct);
+            if (!existeLote)
+                return NotFound(new { message = "Lote não encontrado." });
+
+            var pertence = await _db.Set<GrupoTecnofix_Api.Models.LoteInspecao>().AsNoTracking()
+                .AnyAsync(x => x.IdLoteInspecao == idLoteInspecao && x.IdLote == idLote, ct);
+            if (!pertence)
+                return NotFound(new { message = "Inspeção não encontrada para este lote." });
+
+            var bloqueio = await ValidarLoteEditavelAsync(idLote, ct);
+            if (bloqueio != null) return bloqueio;
+
             await _service.DeleteAsync(idLoteInspecao, ct);
             return NoContent();
         }
 
+        // Retorna null se o lote existe e esta aguardando inspecao ('I'); senao 404/422.
+        private async Task<IActionResult?> ValidarLoteEditavelAsync(int idLote, CancellationToken ct)
+        {
+            var status = await _db.Lotes.AsNoTracking()
+                .Where(l => l.IdLote == idLote)
+                .Select(l => new { l.Status })
+                .FirstOrDefaultAsync(ct);
+
+            if (status == null)
+                return NotFound(new { message = "Lote não encontrado." });
+
+            if (!string.Equals(status.Status?.Trim(), "I", StringComparison.OrdinalIgnoreCase))
+                return UnprocessableEntity(new { message = "Este lote já teve a inspeção concluída e não pode mais ser alterado." });
+
+            return null;
+        }
         // GET /lotes/pendentes - retorna todos os lotes com status 'I'
         [Authorize(Policy = "inspecaolote.read")]
         [HttpGet("/lotes/pendentes")]

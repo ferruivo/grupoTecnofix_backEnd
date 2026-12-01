@@ -166,6 +166,26 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     }
                 }
 
+                // Somente consumos SEPARADOS (Notafiscal == 0) podem ser faturados (Delphi: cl.notafiscal = 0).
+                var consumoIdsPre = notaFiscal.NotaFiscalItems?
+                    .Where(i => i.IdConsumo.HasValue)
+                    .Select(i => i.IdConsumo!.Value)
+                    .Distinct()
+                    .ToList();
+                if (consumoIdsPre != null && consumoIdsPre.Count > 0)
+                {
+                    var estados = await _db.Consumolotes.AsNoTracking()
+                        .Where(c => consumoIdsPre.Contains(c.IdConsumolote))
+                        .Select(c => new { c.IdConsumolote, c.Notafiscal })
+                        .ToListAsync(ct);
+                    var faltando = consumoIdsPre.Except(estados.Select(e => e.IdConsumolote)).ToList();
+                    if (faltando.Count > 0)
+                        throw new GrupoTecnofix_Api.Utils.ConflictException($"Consumo(s) {string.Join(", ", faltando)} não encontrado(s).");
+                    var invalidos = estados.Where(e => e.Notafiscal != GrupoTecnofix_Api.Utils.ConsumoLoteStatus.Separado).Select(e => e.IdConsumolote).ToList();
+                    if (invalidos.Count > 0)
+                        throw new GrupoTecnofix_Api.Utils.ConflictException($"Consumo(s) {string.Join(", ", invalidos)} não está(ão) separado(s) ou já foi(ram) faturado(s).");
+                }
+
                 _db.Set<NotaFiscal>().Add(notaFiscal);
                 await _db.SaveChangesAsync(ct);
 
@@ -241,6 +261,16 @@ namespace GrupoTecnofix_Api.Data.Repositories
             await _db.SaveChangesAsync(ct);
         }
 
+        public void RemoverTributos(IEnumerable<NotaFiscalItemTributo> tributos)
+        {
+            _db.Set<NotaFiscalItemTributo>().RemoveRange(tributos);
+        }
+
+        public void RemoverItens(IEnumerable<NotaFiscalItem> itens)
+        {
+            _db.Set<NotaFiscalItem>().RemoveRange(itens);
+        }
+
         public async Task<bool> ExistsAsync(long idNotaFiscal, CancellationToken ct = default)
         {
             return await _db.Set<NotaFiscal>()
@@ -256,11 +286,84 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 
+        public async Task<(string Status, string? Protocolo, DateTime? DataAlteracao)?> GetEstadoEmissaoAsync(long idNotaFiscal, CancellationToken ct = default)
+        {
+            var r = await _db.Set<NotaFiscal>().AsNoTracking()
+                .Where(x => x.IdNotaFiscal == idNotaFiscal)
+                .Select(x => new { x.Status, x.ProtocoloAutorizacao, x.DataAlteracao })
+                .FirstOrDefaultAsync(ct);
+            return r == null ? null : (r.Status, r.ProtocoloAutorizacao, r.DataAlteracao);
+        }
+
+        public async Task<bool> TentarIniciarEmissaoAsync(long idNotaFiscal, DateTime staleAntesDe, CancellationToken ct = default)
+        {
+            var agora = DateTime.Now;
+            var n = await _db.Set<NotaFiscal>()
+                .Where(x => x.IdNotaFiscal == idNotaFiscal
+                    && (x.ProtocoloAutorizacao == null || x.ProtocoloAutorizacao == "")
+                    && ((x.Status != "AUTORIZADA" && x.Status != "CANCELADA" && x.Status != "EM_PROCESSAMENTO")
+                        || (x.Status == "EM_PROCESSAMENTO" && (x.DataAlteracao == null || x.DataAlteracao < staleAntesDe))))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.Status, "EM_PROCESSAMENTO")
+                    .SetProperty(x => x.DataAlteracao, agora), ct);
+            return n > 0;
+        }
+
+        public async Task LiberarReservaAsync(long idNotaFiscal, string statusAnterior, CancellationToken ct = default)
+        {
+            var agora = DateTime.Now;
+            await _db.Set<NotaFiscal>()
+                .Where(x => x.IdNotaFiscal == idNotaFiscal && x.Status == "EM_PROCESSAMENTO")
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.Status, statusAnterior)
+                    .SetProperty(x => x.DataAlteracao, agora), ct);
+        }
+
         public Task DeleteAsync(NotaFiscal notaFiscal, CancellationToken ct = default)
         {
             _db.Set<NotaFiscal>().Remove(notaFiscal);
 
             return Task.CompletedTask;
+        }
+
+        public async Task DeleteELiberarConsumosAsync(NotaFiscal notaFiscal, CancellationToken ct = default)
+        {
+            var strategy = _db.Database.CreateExecutionStrategy();
+
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+                // NumeroNota é único só por Serie+Modelo; por isso reverte apenas os consumos
+                // referenciados pelos itens desta nota E ainda carimbados com o número dela.
+                var consumoIds = (notaFiscal.NotaFiscalItems ?? new List<NotaFiscalItem>())
+                    .Where(i => i.IdConsumo.HasValue)
+                    .Select(i => i.IdConsumo!.Value)
+                    .Distinct()
+                    .ToList();
+
+                if (consumoIds.Count > 0)
+                {
+                    var consumos = await _db.Consumolotes
+                        .Where(c => consumoIds.Contains(c.IdConsumolote) && c.Notafiscal == notaFiscal.NumeroNota)
+                        .ToListAsync(ct);
+
+                    foreach (var c in consumos)
+                        c.Notafiscal = GrupoTecnofix_Api.Utils.ConsumoLoteStatus.Separado;
+                }
+
+                // FKs são ClientSetNull: remove filhos explicitamente (tributos -> itens -> eventos -> nota).
+                foreach (var it in notaFiscal.NotaFiscalItems.ToList())
+                {
+                    _db.Set<NotaFiscalItemTributo>().RemoveRange(it.NotaFiscalItemTributos.ToList());
+                    _db.Set<NotaFiscalItem>().Remove(it);
+                }
+                _db.Set<NotaFiscalEvento>().RemoveRange(notaFiscal.NotaFiscalEventos.ToList());
+                _db.Set<NotaFiscal>().Remove(notaFiscal);
+
+                await _db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            });
         }
 
         public async Task SaveAsync(CancellationToken ct = default)

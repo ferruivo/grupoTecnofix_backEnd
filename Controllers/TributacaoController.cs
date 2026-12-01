@@ -1,0 +1,55 @@
+using GrupoTecnofix_Api.BLL.Interfaces;
+using GrupoTecnofix_Api.Dtos.Tributacao;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace GrupoTecnofix_Api.Controllers
+{
+    [ApiController]
+    [Route("api/tributacao")]
+    [Authorize]
+    public class TributacaoController : ControllerBase
+    {
+        private readonly ITributacaoService _service;
+        public TributacaoController(ITributacaoService service) => _service = service;
+
+        [HttpGet("parametros")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetParametros(CancellationToken ct)
+            => Ok(await _service.GetParametrosAsync(ct));
+
+        [HttpPut("excecoes-produto")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutExcecoesProduto([FromBody] List<ExcecaoProdutoDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateExcecoesProdutoAsync(itens, ct);
+            return NoContent();
+        }
+
+        [HttpGet("mva")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetMva([FromQuery] string? uf, CancellationToken ct)
+            => Ok(await _service.ListMvaAsync(uf, ct));
+
+        [HttpPut("mva")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutMva([FromBody] List<TributacaoMvaDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateMvaAsync(itens, ct);
+            return NoContent();
+        }
+
+        [HttpGet("st-clientes")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetClientesSt(CancellationToken ct)
+            => Ok(await _service.GetClientesStAsync(ct));
+
+        [HttpPut("st-clientes")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutClientesSt([FromBody] TributacaoClientesStDto dto, CancellationToken ct)
+        {
+            await _service.UpdateClientesStAsync(dto, ct);
+            return NoContent();
+        }
+    }
+}

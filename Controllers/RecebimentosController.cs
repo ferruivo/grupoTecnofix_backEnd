@@ -60,13 +60,28 @@ namespace GrupoTecnofix_Api.Controllers
         [Authorize(Policy = "recebimentos.read")]
         public async Task<IActionResult> GerarEtiquetasPdf([FromQuery] long idLote, CancellationToken ct)
         {
-            var pdf = await _service.GetEtiquetasByLoteAsync((int)idLote, ct);
+            if (idLote <= 0 || idLote > int.MaxValue)
+                return UnprocessableEntity(new { message = "Lote inválido." });
 
-            return File(
-                pdf,
-                "application/pdf",
-                $"etiquetas_{DateTime.Now:yyyyMMddHHmmss}.pdf"
-            );
+            try
+            {
+                var pdf = await _service.GetEtiquetasByLoteAsync(idLote, ct);
+                if (pdf is null) return NoContent();
+
+                return File(
+                    pdf,
+                    "application/pdf",
+                    $"etiquetas_{DateTime.Now:yyyyMMddHHmmss}.pdf"
+                );
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return UnprocessableEntity(new { message = ex.Message });
+            }
         }
     }
 }

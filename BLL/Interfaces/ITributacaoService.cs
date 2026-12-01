@@ -1,0 +1,14 @@
+using GrupoTecnofix_Api.Dtos.Tributacao;
+
+namespace GrupoTecnofix_Api.BLL.Interfaces
+{
+    public interface ITributacaoService
+    {
+        Task<TributacaoParametrosDto> GetParametrosAsync(CancellationToken ct);
+        Task UpdateExcecoesProdutoAsync(List<ExcecaoProdutoDto> itens, CancellationToken ct);
+        Task<List<TributacaoMvaDto>> ListMvaAsync(string? uf, CancellationToken ct);
+        Task UpdateMvaAsync(List<TributacaoMvaDto> itens, CancellationToken ct);
+        Task<TributacaoClientesStDto> GetClientesStAsync(CancellationToken ct);
+        Task UpdateClientesStAsync(TributacaoClientesStDto dto, CancellationToken ct);
+    }
+}

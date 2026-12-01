@@ -10,6 +10,9 @@
 
         public int IdNaturezaOperacao { get; set; }
 
+        // Data de emissão: define se IBS/CBS compõem o total (>= 2027-01-01). Nulo = hoje.
+        public DateOnly? DataEmissao { get; set; }
+
         public decimal ValorFrete { get; set; }
         public decimal ValorSeguro { get; set; }
         public decimal ValorDesconto { get; set; }

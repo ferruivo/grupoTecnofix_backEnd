@@ -17,6 +17,10 @@
     {
         public long IdProduto { get; set; }
         public long IdConsumo { get; set; }
+        public int IdPedidoVenda { get; set; }
+        public int Item { get; set; }
+        /// <summary>Prateleiras distintas das etiquetas do lote com Qtd > 0 (ex.: "A1, A2"); vazio se não alocado.</summary>
+        public string Localizacao { get; set; } = string.Empty;
         public string ProdutoCodigo { get; set; } = string.Empty;
         public string ProdutoDescricao { get; set; } = string.Empty;
         public string? ProdutoCliente { get; set; }

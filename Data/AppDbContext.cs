@@ -46,6 +46,8 @@ public partial class AppDbContext : DbContext
     public virtual DbSet<NotaFiscalItem> NotaFiscalItems { get; set; }
     public virtual DbSet<NotaFiscalItemTributo> NotaFiscalItemTributos { get; set; }
     public virtual DbSet<Cfop> Cfops { get; set; }
+    // manual: re-scaffold sobrescreve
+    public virtual DbSet<ConfiguracaoSmtp> ConfiguracaoSmtps { get; set; }
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Cliente>(entity =>
@@ -1581,6 +1583,38 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(1)
                 .IsUnicode(false)
                 .IsFixedLength();
+        });
+
+        // manual: re-scaffold sobrescreve
+        modelBuilder.Entity<ConfiguracaoSmtp>(entity =>
+        {
+            entity.HasKey(e => e.IdConfiguracaoSmtp).HasName("CONFIGURACAO_SMTP_PK");
+
+            entity.ToTable("CONFIGURACAO_SMTP");
+
+            entity.Property(e => e.IdConfiguracaoSmtp)
+                .ValueGeneratedNever()
+                .HasColumnName("ID_CONFIGURACAO_SMTP");
+            entity.Property(e => e.DataAlteracao).HasColumnName("DATA_ALTERACAO");
+            entity.Property(e => e.Host)
+                .HasMaxLength(200)
+                .HasColumnName("HOST");
+            entity.Property(e => e.IdUsuarioAlteracao).HasColumnName("ID_USUARIO_ALTERACAO");
+            entity.Property(e => e.Porta).HasColumnName("PORTA");
+            entity.Property(e => e.RemetenteEmail)
+                .HasMaxLength(200)
+                .HasColumnName("REMETENTE_EMAIL");
+            entity.Property(e => e.RemetenteNome)
+                .HasMaxLength(200)
+                .HasColumnName("REMETENTE_NOME");
+            entity.Property(e => e.SenhaCript).HasColumnName("SENHA_CRIPT");
+            entity.Property(e => e.UrlBaseFront)
+                .HasMaxLength(300)
+                .HasColumnName("URL_BASE_FRONT");
+            entity.Property(e => e.Usuario)
+                .HasMaxLength(200)
+                .HasColumnName("USUARIO");
+            entity.Property(e => e.UsarSsl).HasColumnName("USAR_SSL");
         });
 
         OnModelCreatingPartial(modelBuilder);

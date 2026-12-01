@@ -23,7 +23,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 from am in _db.AlocacaoMaterials.AsNoTracking()
                 join p in _db.Prateleiras.AsNoTracking()
                     on Convert.ToInt32(am.IdPrateleira) equals p.IdPrateleira
-                where am.IdLote == idLote
+                where am.IdLote == idLote && am.Qtd > 0
                 select new AlocacaoMaterialListDto
                 {
                     IdAlocacaoMaterial = am.IdAlocacaoMaterial,
@@ -32,7 +32,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     IdPrateleira = Convert.ToInt32(am.IdPrateleira),
                     Prateleira = p.Descricao,
                     Qtd = am.Qtd,
-                    Reservado = am.Reservado,
+                    Reservado = 0,
                     DataAlocacao = am.DataAlocacao
                 };
 

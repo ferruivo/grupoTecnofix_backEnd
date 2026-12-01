@@ -17,6 +17,33 @@ namespace GrupoTecnofix_Api.Auth
                 await db.SaveChangesAsync();
             }
 
+            // PERMISSÕES DA SEPARAÇÃO DE PEDIDOS (expedição) + concessão ao ADMIN_SISTEMA
+            var novasPermissoes = new[]
+            {
+                (Codigo: "separacaopedidos.read", Descricao: "Separação de pedidos - visualizar"),
+                (Codigo: "separacaopedidos.create", Descricao: "Separação de pedidos - separar/estornar"),
+                (Codigo: "notafiscal.delete", Descricao: "Nota fiscal - excluir (não transmitida)"),
+                (Codigo: "notafiscal.transmit", Descricao: "Nota fiscal - transmitir")
+            };
+            foreach (var np in novasPermissoes)
+            {
+                var perm = await db.Permissoes.FirstOrDefaultAsync(p => p.Codigo == np.Codigo);
+                if (perm == null)
+                {
+                    perm = new Permisso { Codigo = np.Codigo, Descricao = np.Descricao, Ativo = true };
+                    db.Permissoes.Add(perm);
+                    await db.SaveChangesAsync();
+                }
+
+                var concedida = await db.PerfisPermissoes
+                    .AnyAsync(x => x.IdPerfil == perfilAdmin.IdPerfil && x.IdPermissao == perm.IdPermissao);
+                if (!concedida)
+                {
+                    db.PerfisPermissoes.Add(new PerfisPermisso { IdPerfil = perfilAdmin.IdPerfil, IdPermissao = perm.IdPermissao });
+                    await db.SaveChangesAsync();
+                }
+            }
+
             // USUÁRIO ADMIN
             var admin = await db.Usuarios.FirstOrDefaultAsync(u => u.Login == "admin");
             if (admin == null)

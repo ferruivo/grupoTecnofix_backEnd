@@ -59,6 +59,7 @@ public class Dest
 {
     public string? CPF { get; set; }
     public string? CNPJ { get; set; }
+    public string? IE { get; set; }
     public string xNome { get; set; } = string.Empty;
     public int indIEDest { get; set; }
     public Endereco enderDest { get; set; } = new();

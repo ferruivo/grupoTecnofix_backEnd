@@ -33,9 +33,9 @@ namespace GrupoTecnofix_Api.BLL.Services
             {
                 IdProduto = idProduto,
                 IdEspecificacao = dto.IdEspecificacao,
-                Minimo = dto.Minimo,
-                Maximo = dto.Maximo,
-                Aproximado = dto.Aproximado,
+                Minimo = DecimalTexto.Format(dto.Minimo),
+                Maximo = DecimalTexto.Format(dto.Maximo),
+                Aproximado = DecimalTexto.Format(dto.Aproximado),
                 Observacao = dto.Observacao
             };
 
@@ -48,9 +48,9 @@ namespace GrupoTecnofix_Api.BLL.Services
             var existing = await _repo.GetByProdutoEspecificacaoAsync(idProduto, idEspecificacao, ct);
             if (existing is null) throw new KeyNotFoundException("Associação não encontrada.");
 
-            existing.Minimo = dto.Minimo;
-            existing.Maximo = dto.Maximo;
-            existing.Aproximado = dto.Aproximado;
+            existing.Minimo = DecimalTexto.Format(dto.Minimo);
+            existing.Maximo = DecimalTexto.Format(dto.Maximo);
+            existing.Aproximado = DecimalTexto.Format(dto.Aproximado);
             existing.Observacao = dto.Observacao;
 
             await _repo.UpdateAsync(existing, ct);

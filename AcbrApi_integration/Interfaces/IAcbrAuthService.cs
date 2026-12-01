@@ -6,7 +6,8 @@ namespace AcbrApi_integration.Interfaces
     {
         Task<AcbrTokenResponse> AuthenticateAsync(
             string empresaKey,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            bool forceRefresh = false);
 
         Task<string> GetAccessTokenAsync(
             string empresaKey,

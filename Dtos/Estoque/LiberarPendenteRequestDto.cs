@@ -1,5 +1,6 @@
-﻿namespace GrupoTecnofix_Api.Dtos.Estoque
+namespace GrupoTecnofix_Api.Dtos.Estoque
 {
+    /// <summary>Liberação por LOTE (vendedor). Não toca em etiquetas.</summary>
     public class LiberarPendenteRequestDto
     {
         public int IdPedidoVenda { get; set; }

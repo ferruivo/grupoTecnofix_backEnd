@@ -1,0 +1,33 @@
+namespace GrupoTecnofix_Api.Models;
+
+// Entidades do motor de tributação (tabelas criadas por Scripts/SQL/20261130_tributacao_parametros.sql). NÃO scaffoldadas.
+
+/// <summary>Produtos com CST de PIS/COFINS fixo (base/alíquota zero). NÃO scaffoldada.</summary>
+public partial class TributacaoExcecaoProduto
+{
+    public int IdTributacaoExcecaoProduto { get; set; }
+    public string CodigoProduto { get; set; } = null!;
+    public string CstPis { get; set; } = null!;
+    public string CstCofins { get; set; } = null!;
+    public string? Observacao { get; set; }
+    public bool Ativo { get; set; } = true;
+}
+
+/// <summary>MVA / ICMS-ST por UF + NCM. NÃO scaffoldada.</summary>
+public partial class TributacaoMva
+{
+    public int IdTributacaoMva { get; set; }
+    public string Uf { get; set; } = null!;
+    public string Ncm { get; set; } = null!;
+    public decimal Mva { get; set; }
+    public decimal IcmsInterno { get; set; }
+    public decimal IcmsInterestadual { get; set; }
+    public bool Ativo { get; set; } = true;
+}
+
+/// <summary>Clientes sujeitos a ICMS-ST (flag 'st' do legado). NÃO scaffoldada.</summary>
+public partial class TributacaoClienteSt
+{
+    public int IdCliente { get; set; }
+    public bool Ativo { get; set; } = true;
+}

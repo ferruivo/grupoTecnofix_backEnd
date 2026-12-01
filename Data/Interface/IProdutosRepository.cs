@@ -12,9 +12,12 @@ namespace GrupoTecnofix_Api.Data.Interface
         Task<Produto?> GetByIdAsync(int id, CancellationToken ct);
         Task AddAsync(Produto entity, CancellationToken ct);
         Task SaveAsync(CancellationToken ct);
+        Task<bool> ExisteCodigoAsync(string codigo, int? excludeId, CancellationToken ct);
 
         Task<List<PrecoVendaDto>> GetListPrecoVendaAsync(int idCliente, CancellationToken ct);
         Task<Precovendum?> GetPrecoVendaByIdAsync(int id, CancellationToken ct);
+        Task<List<Precovendum>> GetPrecosVendaTrackedByClienteAsync(int idCliente, CancellationToken ct);
+        Task<List<Precocompra>> GetPrecosCompraTrackedByFornecedorAsync(int idFornecedor, CancellationToken ct);
         Task AddAsync(Precovendum entity, CancellationToken ct);
         Task<bool> DeletePrecoVendaAsync(int id, CancellationToken ct);
 

@@ -35,6 +35,12 @@ namespace GrupoTecnofix_Api.BLL.Interfaces
     long idNotaFiscal,
     CancellationToken ct);
 
+        Task<SefazStatusDto> ObterStatusSefazAsync(CancellationToken ct);
+
+        Task<NotaFiscalAtualizarSituacaoResponseDto> AtualizarSituacaoAsync(
+            long idNotaFiscal,
+            CancellationToken ct);
+
         Task<List<GrupoTecnofix_Api.Dtos.NotaFiscal.NotaFiscalEventoResponseDto>> GetEventosAsync(long idNotaFiscal, CancellationToken ct);
 
         Task<NotaFiscalImportacaoPreviewDto> ImportarItensPreviewAsync(

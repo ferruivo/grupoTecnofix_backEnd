@@ -1,0 +1,18 @@
+/*
+  Simplificacao do motor de tributacao: a configuracao passa a vir de EMPRESA (REGIME, ALIQUOTA_REC_ICMS)
+  e de aliquotas padrao no codigo. Remove TRIBUTACAO_PARAMETROS. Idempotente.
+*/
+
+-- 'N' (legado, "normal") passa a ser 'P' (Lucro Presumido): o sistema ja tratava 'N' como Presumido.
+UPDATE dbo.EMPRESA SET REGIME = 'P' WHERE REGIME = 'N';
+GO
+
+IF OBJECT_ID('dbo.TRIBUTACAO_PARAMETROS', 'U') IS NOT NULL
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_TRIBUTACAO_PARAMETROS_EMPRESA' AND parent_object_id = OBJECT_ID('dbo.TRIBUTACAO_PARAMETROS'))
+        ALTER TABLE dbo.TRIBUTACAO_PARAMETROS DROP CONSTRAINT FK_TRIBUTACAO_PARAMETROS_EMPRESA;
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_TRIBUTACAO_PARAMETROS_EMPRESA' AND object_id = OBJECT_ID('dbo.TRIBUTACAO_PARAMETROS'))
+        DROP INDEX IX_TRIBUTACAO_PARAMETROS_EMPRESA ON dbo.TRIBUTACAO_PARAMETROS;
+    DROP TABLE dbo.TRIBUTACAO_PARAMETROS;
+END
+GO
