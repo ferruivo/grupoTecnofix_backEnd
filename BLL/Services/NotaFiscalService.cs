@@ -345,6 +345,11 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (Txt(dto.TipoMovimento) is { } tm) nota.TipoMovimento = tm;
             if (dto.Finalidade.HasValue) nota.Finalidade = dto.Finalidade.Value;
             if (dto.ChavesReferenciadas != null) AplicarReferencias(nota, dto.ChavesReferenciadas);
+            if (dto.ComercioExterior != null)
+            {
+                if (nota.ComercioExterior == null) nota.ComercioExterior = _mapper.Map<NotaFiscalComercioExterior>(dto.ComercioExterior);
+                else _mapper.Map(dto.ComercioExterior, nota.ComercioExterior);
+            }
             if (Txt(dto.TipoOperacao) is { } top) nota.TipoOperacao = top;
             if (dto.DataEmissao.HasValue && dto.DataEmissao.Value != default) nota.DataEmissao = dto.DataEmissao.Value;
             if (dto.DataSaidaEntrada.HasValue) nota.DataSaidaEntrada = dto.DataSaidaEntrada;
@@ -400,6 +405,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                 if (d.PedidoCliente != null) item.PedidoCliente = Txt(d.PedidoCliente);
                 if (d.ItemPedidoCliente != null) item.ItemPedidoCliente = Txt(d.ItemPedidoCliente);
                 if (d.IdConsumo.HasValue) item.IdConsumo = d.IdConsumo;
+                if (d.Importacao != null)
+                {
+                    if (item.Importacao == null) item.Importacao = _mapper.Map<NotaFiscalItemImportacao>(d.Importacao);
+                    else _mapper.Map(d.Importacao, item.Importacao);
+                }
 
                 item.Quantidade = d.Quantidade;
                 item.PrecoUnitario = d.PrecoUnitario;
@@ -484,7 +494,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                     ValorOutrasDespesas = i.ValorOutrasDespesas,
                     PercentualIcms = i.PercentualIcms != 0 ? i.PercentualIcms : Aliq(i, "ICMS"),
                     PercentualIpi = i.PercentualIpi != 0 ? i.PercentualIpi : Aliq(i, "IPI"),
-                    Cfop = i.Cfop
+                    Cfop = i.Cfop,
+                    Importacao = i.Importacao == null ? null : _mapper.Map<NotaFiscalItemImportacaoDto>(i.Importacao)
                 }).ToList()
             };
 
@@ -1081,16 +1092,78 @@ namespace GrupoTecnofix_Api.BLL.Services
             }
         }
 
-        public Task<NotaFiscalImportacaoPreviewDto> ImportarItensPreviewAsync(
+        /// <summary>
+        /// Lê a planilha de importação do despachante (layout do leitor legado) e devolve os itens da nota de importação
+        /// (CFOP da natureza escolhida na tela, ex.: 3102) com os valores da DI, sem recalcular. O produto é localizado
+        /// pelo código da planilha sem pontos (006022240100 => 00.602.224.01.00).
+        /// </summary>
+        public async Task<NotaFiscalImportacaoPreviewDto> ImportarItensPreviewAsync(
             IFormFile arquivo,
             CancellationToken ct)
         {
-            var result = new NotaFiscalImportacaoPreviewDto();
+            if (arquivo is null || arquivo.Length == 0)
+                throw new BadRequestException("Envie a planilha de importação (.xlsx).");
 
-            // Aqui depois entra a leitura real do Excel.
-            // Por enquanto retorna estrutura pronta para o front integrar.
+            await using var stream = arquivo.OpenReadStream();
+            var (linhas, erros) = BLL.Importacao.PlanilhaImportacaoLeitor.Ler(stream);
+            var result = new NotaFiscalImportacaoPreviewDto { Erros = erros };
+            if (linhas.Count == 0) return result;
 
-            return Task.FromResult(result);
+            static string Chave(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            var produtos = (await _repo.ListProdutosPorCodigosAsync(linhas.Select(l => Chave(l.CodigoProduto)), ct))
+                .GroupBy(p => Chave(p.Codigo)).ToDictionary(g => g.Key, g => g.ToList());
+
+            var seq = 0;
+            foreach (var l in linhas)
+            {
+                if (!produtos.TryGetValue(Chave(l.CodigoProduto), out var achados) || achados.Count == 0)
+                {
+                    result.Erros.Add(new NotaFiscalImportacaoErroDto { Linha = l.Linha, Mensagem = $"Produto {l.CodigoProduto} não cadastrado." });
+                    continue;
+                }
+                if (achados.Count > 1)
+                {
+                    result.Erros.Add(new NotaFiscalImportacaoErroDto { Linha = l.Linha, Mensagem = $"Código {l.CodigoProduto} corresponde a mais de um produto." });
+                    continue;
+                }
+                var p = achados[0];
+                var v = l.Valores;
+                result.ItensValidos.Add(new NotaFiscalItemCreateDto
+                {
+                    Item = ++seq,
+                    IdProduto = p.IdProduto,
+                    CodigoProduto = p.Codigo,
+                    DescricaoProduto = p.Descricao,
+                    Ncm = l.Ncm.Length == 8 ? l.Ncm : p.Ncm,
+                    Unidade = p.Unidade,
+                    Quantidade = l.Quantidade,
+                    // vProd da importação = BASE IPI (aduaneiro + II); o preço só exibe (a emissão usa o valor da planilha).
+                    PrecoUnitario = Math.Round(v.BaseIpi / l.Quantidade, 5, MidpointRounding.AwayFromZero),
+                    ValorProduto = v.BaseIpi,
+                    ValorFrete = v.Frete,
+                    ValorSeguro = v.Seguro,
+                    ValorTotal = v.BaseIpi + v.Frete + v.Seguro,
+                    PercentualIpi = v.PercentualIpi,
+                    PercentualIcms = v.PercentualIcms,
+                    Importacao = v
+                });
+            }
+
+            var itens = result.ItensValidos.Select(i => i.Importacao!).ToList();
+            result.Resumo = new NotaFiscalImportacaoResumoDto
+            {
+                NumerosDi = itens.Select(i => i.NumeroDi).Distinct().ToList(),
+                PesoBruto = itens.Sum(i => i.PesoBruto),
+                PesoLiquido = itens.Sum(i => i.PesoLiquido),
+                ValorFrete = itens.Sum(i => i.Frete),
+                ValorSeguro = itens.Sum(i => i.Seguro),
+                ValorProdutos = itens.Sum(i => i.BaseIpi),
+                ValorIpi = itens.Sum(i => i.ValorIpi),
+                BaseIcms = itens.Sum(i => i.BaseIcms),
+                ValorIcms = itens.Sum(i => i.ValorIcms),
+                ValorNota = itens.Sum(i => i.BaseIcms)
+            };
+            return result;
         }
 
         /// <summary>
@@ -1165,9 +1238,15 @@ namespace GrupoTecnofix_Api.BLL.Services
         /// menos o vICMSDeson (SUFRAMA). Sem II (importação ainda não suportada) e sem IBS/CBS (vão no vNFTot).
         /// </summary>
         internal static decimal CalcularVNfTransmitida(NotaFiscal nota, decimal vICMSDeson)
-            => ReformaTributaria.DeduzirDesoneracaoIcms(
+            => EhImportacao(nota)
+                ? Math.Round(nota.NotaFiscalItems.Sum(i => i.Importacao!.BaseIcms), 2, MidpointRounding.AwayFromZero)
+                : ReformaTributaria.DeduzirDesoneracaoIcms(
                 Math.Round((nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias + nota.ValorIcmsSt) - nota.ValorDesconto, 2),
                 vICMSDeson);
+
+        /// <summary>Nota de importação: todos os itens com valores da planilha (vNF = Σ base do ICMS, como o legado).</summary>
+        internal static bool EhImportacao(NotaFiscal nota)
+            => nota.NotaFiscalItems.Count > 0 && nota.NotaFiscalItems.All(i => i.Importacao != null);
 
         /// <summary>
         /// ValorNota (base do receber) tem de ser igual ao vNF transmitido (+ IBS/CBS a partir de 2027). Se divergirem

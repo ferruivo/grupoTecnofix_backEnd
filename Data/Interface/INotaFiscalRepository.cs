@@ -4,8 +4,14 @@ using GrupoTecnofix_Api.Models;
 
 namespace GrupoTecnofix_Api.Data.Interface
 {
+    /// <summary>Produto localizado pelo código (planilha de importação).</summary>
+    public sealed record ProdutoImportacaoInfo(int IdProduto, string Codigo, string Descricao, string Ncm, string Unidade);
+
     public interface INotaFiscalRepository
     {
+        /// <summary>Produtos cujo código, sem pontos/traços/espaços, está na lista (ex.: 006022240100 = 00.602.224.01.00).</summary>
+        Task<List<ProdutoImportacaoInfo>> ListProdutosPorCodigosAsync(IEnumerable<string> codigosSomenteAlfanumericos, CancellationToken ct = default);
+
         Task<PagedResult<NotaFiscalListDto>> GetListPagedAsync(
             NotasFiscaisQueryDto query,
             CancellationToken ct = default);

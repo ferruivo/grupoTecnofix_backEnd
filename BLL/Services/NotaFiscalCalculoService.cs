@@ -56,7 +56,8 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         private static void CalcularItem(NotaFiscalItem item)
         {
-            item.ValorProduto = Round2(item.Quantidade * item.PrecoUnitario);
+            // Importação: vProd = BASE IPI da planilha (aduaneiro + II), como o legado; qtd x preço só exibe.
+            item.ValorProduto = item.Importacao?.BaseIpi ?? Round2(item.Quantidade * item.PrecoUnitario);
 
             item.ValorDesconto = Round2(item.ValorDesconto);
             item.ValorFrete = Round2(item.ValorFrete);
@@ -237,6 +238,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                 nota.ValorIbsUf,
                 nota.ValorIbsMunicipio,
                 nota.ValorIs);
+
+            // Importação: vNF = Σ base do ICMS da planilha (CIF + II + IPI + PIS + COFINS + despesas aduaneiras + ICMS),
+            // exatamente como o leitor legado gravava e as NF 3102 autorizadas.
+            if (nota.NotaFiscalItems.Count > 0 && nota.NotaFiscalItems.All(i => i.Importacao != null))
+                nota.ValorNota = Round2(nota.NotaFiscalItems.Sum(i => i.Importacao!.BaseIcms));
         }
 
         private static decimal Round2(decimal value)

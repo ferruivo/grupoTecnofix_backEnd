@@ -78,7 +78,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                     ValorSeguro = i.ValorSeguro,
                     ValorOutrasDespesas = i.ValorOutrasDespesas,
                     PercentualIcms = i.PercentualIcms,
-                    PercentualIpi = i.PercentualIpi
+                    PercentualIpi = i.PercentualIpi,
+                    Importacao = i.Importacao
                 });
             }
 
