@@ -54,8 +54,9 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 _ => 3
             };
 
-            if (idDest == 3)
-                throw new BadRequestException("Operações com o exterior (CFOP 3xxx/7xxx: importação e exportação) ainda não são suportadas na emissão.");
+            // Exterior (3xxx/7xxx): o endereço do destinatário é substituído por EXTERIOR/EX na emissão
+            // (NfeComercioExteriorRegras.AplicarDestinatarioExterior); não há UF a conferir.
+            if (idDest == 3) return (tpNF, idDest);
 
             var ufEmit = (ufEmitente ?? string.Empty).Trim().ToUpperInvariant();
             var ufDest = (ufDestinatario ?? string.Empty).Trim().ToUpperInvariant();

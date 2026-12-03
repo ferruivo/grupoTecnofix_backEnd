@@ -129,6 +129,8 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         public decimal ValorOutrasDespesas { get; init; }
         public decimal PercentualIcms { get; init; }
         public decimal PercentualIpi { get; init; }
+        /// <summary>Importação: valores da planilha do despachante; o motor só os repassa (sem recálculo).</summary>
+        public Dtos.NotaFiscal.NotaFiscalItemImportacaoDto? Importacao { get; init; }
     }
 
     public sealed class EntradaTributacao

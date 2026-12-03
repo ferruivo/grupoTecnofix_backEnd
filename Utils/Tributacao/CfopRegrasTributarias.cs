@@ -9,7 +9,8 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
         bool ZeraPisCofins = false,     // PIS/COFINS zerados
         string? CstPisCofins = null,    // CST forçado de PIS/COFINS (quando ZeraPisCofins)
         bool Csosn900 = false,          // Simples: CSOSN 900 com base/valor de ICMS informados
-        string? CEnqIpi = null);        // cEnq do IPI quando ZeraIpi (padrão 999)
+        string? CEnqIpi = null,         // cEnq do IPI quando ZeraIpi (padrão 999)
+        string? Csosn = null);          // Simples: CSOSN forçado (ex.: 300 imune na exportação)
 
     /// <summary>
     /// Fonte: UComunicaSefaz.pas (1283-1400, 1445, 1522, 1654) + NF-e autorizadas em 2026 (Xmls/).
@@ -45,9 +46,18 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
                 ["6202"] = Devolucao,
             };
 
+        // Exportação (7xxx), como as NF 7101 autorizadas: ICMS CST 41 (não tributada), IPI CST 53 (não tributado),
+        // PIS/COFINS 99 zerados; Simples CSOSN 300 (imune). CONFIRMAR COM O CONTADOR: PIS/COFINS CST 08 (sem incidência).
+        private static readonly RegraCfop Exportacao = new(ZeraIcms: true, CstIcms: "41", ZeraIpi: true, CstIpi: "53",
+            ZeraPisCofins: true, CstPisCofins: TributacaoDefaults.CstPisCofinsOutras, Csosn: "300");
+
         private static readonly RegraCfop SemRegra = new();
 
         public static RegraCfop Obter(string? cfop)
-            => cfop != null && Regras.TryGetValue(cfop.Trim(), out var r) ? r : SemRegra;
+        {
+            var c = (cfop ?? string.Empty).Trim();
+            if (Regras.TryGetValue(c, out var r)) return r;
+            return c.Length == 4 && c[0] == '7' ? Exportacao : SemRegra;
+        }
     }
 }

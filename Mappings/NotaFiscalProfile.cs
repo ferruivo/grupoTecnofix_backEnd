@@ -16,6 +16,8 @@ namespace GrupoTecnofix_Api.Mappings
                 .ForMember(dest => dest.NotaFiscalItemTributos, opt => opt.MapFrom(src => src.Tributos));
 
             CreateMap<NotaFiscalItemTributoCreateDto, NotaFiscalItemTributo>();
+            CreateMap<NotaFiscalComercioExteriorDto, NotaFiscalComercioExterior>();
+            CreateMap<NotaFiscalItemImportacaoDto, NotaFiscalItemImportacao>().ReverseMap();
 
             // Update: aplicado manualmente em NotaFiscalService.AplicarUpdate (merge seguro de itens/tributos).
         }

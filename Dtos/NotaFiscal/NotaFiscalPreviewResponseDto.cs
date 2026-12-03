@@ -38,6 +38,10 @@
         // Informa se IBS/CBS/IS foram somados em ValorNota (false em 2026).
         public bool IbsCbsCompoeTotal { get; set; }
 
+        /// <summary>Nota de importação (itens com valores da planilha): vNF = Σ base do ICMS.</summary>
+        public bool Importacao { get; set; }
+        public decimal ValorImportacao { get; set; }
+
         public List<string> Alertas { get; set; } = new();
 
         // Avisos do motor de tributação (parâmetros ausentes, regras a confirmar etc.).

@@ -265,8 +265,6 @@ public class NfeEnvioAcbrTests
     [Theory]
     [InlineData("5101", "MG")] // interno para outra UF
     [InlineData("6101", "SP")] // interestadual para a mesma UF
-    [InlineData("7101", "EX")] // exterior: ainda não suportado
-    [InlineData("3102", "EX")]
     public void TipoEDestino_Incoerente_Bloqueia(string cfop, string ufDest)
         => Assert.Throws<BadRequestException>(() => NfeCabecalhoRegras.TipoEDestino(new[] { cfop }, "SP", ufDest));
 

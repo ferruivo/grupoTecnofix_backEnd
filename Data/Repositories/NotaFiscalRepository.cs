@@ -11,6 +11,15 @@ namespace GrupoTecnofix_Api.Data.Repositories
     {
         private readonly AppDbContext _db;
 
+        public Task<List<ProdutoImportacaoInfo>> ListProdutosPorCodigosAsync(IEnumerable<string> codigosSomenteAlfanumericos, CancellationToken ct = default)
+        {
+            var lista = codigosSomenteAlfanumericos.Distinct().ToList();
+            return _db.Set<Produto>().AsNoTracking()
+                .Where(p => lista.Contains(p.Codigo.Replace(".", "").Replace("-", "").Replace(" ", "")))
+                .Select(p => new ProdutoImportacaoInfo(p.IdProduto, p.Codigo, p.Descricao, p.Ncm, p.Unidade))
+                .ToListAsync(ct);
+        }
+
         public NotaFiscalRepository(AppDbContext db)
         {
             _db = db;
@@ -105,6 +114,9 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
                 .Include(x => x.NotaFiscalReferencias)
+                .Include(x => x.ComercioExterior)
+                .Include(x => x.NotaFiscalItems)
+                    .ThenInclude(x => x.Importacao)
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 
@@ -116,6 +128,9 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
                 .Include(x => x.NotaFiscalReferencias)
+                .Include(x => x.ComercioExterior)
+                .Include(x => x.NotaFiscalItems)
+                    .ThenInclude(x => x.Importacao)
                 .FirstOrDefaultAsync(x =>
                     x.NumeroNota == numeroNota &&
                     x.Serie == serie &&
@@ -286,6 +301,9 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
                 .Include(x => x.NotaFiscalReferencias)
+                .Include(x => x.ComercioExterior)
+                .Include(x => x.NotaFiscalItems)
+                    .ThenInclude(x => x.Importacao)
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 

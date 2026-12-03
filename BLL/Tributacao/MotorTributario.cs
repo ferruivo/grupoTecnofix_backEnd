@@ -36,7 +36,11 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             };
             res.Avisos.AddRange(e.Avisos);
 
-            var vProd = e.Itens.Select(i => R2(i.Quantidade * i.PrecoUnitario)).ToArray();
+            var importados = e.Itens.Count(i => i.Importacao != null);
+            if (importados > 0 && importados < e.Itens.Count)
+                throw new UnprocessableEntityException("A nota mistura itens da planilha de importação com outros itens: emita notas separadas.");
+            // Importação: vProd = BASE IPI da planilha (aduaneiro + II), como o legado.
+            var vProd = e.Itens.Select(i => i.Importacao?.BaseIpi ?? R2(i.Quantidade * i.PrecoUnitario)).ToArray();
             var desc = Ratear(e.ValorDesconto, e.Itens.Select(i => R2(i.ValorDesconto)).ToArray(), vProd);
             var frete = Ratear(e.ValorFrete, e.Itens.Select(i => R2(i.ValorFrete)).ToArray(), vProd);
             var seguro = Ratear(e.ValorSeguro, e.Itens.Select(i => R2(i.ValorSeguro)).ToArray(), vProd);
@@ -101,6 +105,14 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     res.ValorCbs, res.ValorIbsUf, res.ValorIbsMunicipio, res.ValorIs),
                 res.ValorDesoneracaoIcms);
 
+            if (importados > 0)
+            {
+                // vNF da importação = Σ BASE ICMS da planilha (CIF + II + IPI + PIS + COFINS + despesas aduaneiras + ICMS),
+                // como o leitor legado e as NF 3102 autorizadas.
+                res.Importacao = true;
+                res.ValorNota = R2(e.Itens.Sum(i => i.Importacao!.BaseIcms));
+            }
+
             return res;
         }
 
@@ -109,6 +121,12 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         private static void CalcularItem(
             EntradaTributacao e, ItemTributacaoEntrada it, NotaFiscalPreviewItemResponseDto item, NotaFiscalPreviewResponseDto res)
         {
+            if (it.Importacao != null)
+            {
+                CalcularItemImportacao(e, it.Importacao, item);
+                return;
+            }
+
             var p = e.Parametros;
             var dest = e.Destinatario;
             var simples = p.Regime == RegimeTributario.Simples;
@@ -137,7 +155,11 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             if (simples)
             {
                 // Simples: ICMS não destacado; usa CSOSN (nunca CST).
-                if (regra.Csosn900)
+                if (regra.Csosn != null)
+                {
+                    icms.Csosn = regra.Csosn; // ex.: 300 (imune) na exportação
+                }
+                else if (regra.Csosn900)
                 {
                     icms.Csosn = TributacaoDefaults.CsosnOutros;
                     icms.BaseCalculo = R2(icmsBaseBruta);
@@ -258,6 +280,53 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
 
             // ---- IBS/CBS ----
             AdicionarIbsCbs(e, item);
+        }
+
+        /// <summary>
+        /// Item de importação (CFOP 3xxx): tributos com os valores da planilha do despachante, sem recálculo
+        /// (leitor legado). ICMS CST 00 (CSOSN 900 no Simples) sobre BASE ICMS; IPI CST 00 (entrada com crédito) sobre
+        /// BASE IPI; PIS/COFINS-importação CST 01 sobre a base da planilha (como as NF 3102 autorizadas); II sobre o
+        /// valor aduaneiro, com despesas aduaneiras (taxa Siscomex) e AFRMM na observação. Sem IBS/CBS: a NF-e de
+        /// importação de bens materiais com IBS/CBS começa em 2027 (Ato Conjunto RFB/CGIBS 4, art. 1º XIV/§3º).
+        /// </summary>
+        private static void CalcularItemImportacao(
+            EntradaTributacao e, Dtos.NotaFiscal.NotaFiscalItemImportacaoDto imp, NotaFiscalPreviewItemResponseDto item)
+        {
+            var simples = e.Parametros.Regime == RegimeTributario.Simples;
+            item.PercentualIcms = R4(imp.PercentualIcms);
+            item.PercentualIpi = R4(imp.PercentualIpi);
+
+            item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "ICMS",
+                Cst = simples ? null : "00",
+                Csosn = simples ? TributacaoDefaults.CsosnOutros : null,
+                BaseCalculo = imp.BaseIcms, Aliquota = R4(imp.PercentualIcms), Valor = imp.ValorIcms
+            });
+            item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "IPI", Cst = "00",
+                BaseCalculo = imp.BaseIpi, Aliquota = R4(imp.PercentualIpi), Valor = imp.ValorIpi
+            });
+            if (!simples)
+            {
+                item.Tributos.Add(new NotaFiscalPreviewTributoDto
+                {
+                    TipoTributo = "PIS", Cst = TributacaoDefaults.CstPisCofinsTributado,
+                    BaseCalculo = imp.BasePisCofins, Aliquota = R4(imp.PercentualPis), Valor = imp.ValorPis
+                });
+                item.Tributos.Add(new NotaFiscalPreviewTributoDto
+                {
+                    TipoTributo = "COFINS", Cst = TributacaoDefaults.CstPisCofinsTributado,
+                    BaseCalculo = imp.BasePisCofins, Aliquota = R4(imp.PercentualCofins), Valor = imp.ValorCofins
+                });
+            }
+            item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "II",
+                BaseCalculo = imp.ValorAduaneiro, Aliquota = R4(imp.PercentualIi), Valor = imp.ValorIi,
+                Observacao = Inv($"vDespAdu={imp.TaxaSiscomex:0.00};vIOF=0.00;vAFRMM={imp.Afrmm:0.00}")
+            });
         }
 
         /// <summary>DIFAL só no regime normal, operação interestadual (UF emitente != UF destino, não exterior),
@@ -426,6 +495,7 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     case "IBS_UF": r.BaseIbsUf += t.BaseCalculo; r.ValorIbsUf += t.Valor; break;
                     case "IBS_MUN": r.BaseIbsMunicipio += t.BaseCalculo; r.ValorIbsMunicipio += t.Valor; break;
                     case "IS": r.ValorIs += t.Valor; break;
+                    case "II": r.ValorImportacao += t.Valor; break;
                 }
             }
         }
