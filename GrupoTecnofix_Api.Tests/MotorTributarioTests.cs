@@ -262,7 +262,7 @@ public class MotorTributarioTests
 
         Assert.Equal(0m, T(r, "ICMS").BaseCalculo);
         Assert.Equal(0m, T(r, "ICMS").Valor);
-        Assert.Equal(cfop == "5901" ? "50" : "00", T(r, "ICMS").Cst);
+        Assert.Equal(cfop == "5901" ? "50" : "90", T(r, "ICMS").Cst);
         Assert.Equal(0m, r.ValorIcms);
     }
 

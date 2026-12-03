@@ -30,7 +30,7 @@ namespace GrupoTecnofix_Api.Tests
         {
             var repo = DispatchProxy.Create<INotaFiscalRepository, RepoStub>();
             var mapper = new MapperConfiguration(c => c.AddProfile<NotaFiscalProfile>(), Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).CreateMapper();
-            var svc = new NotaFiscalService(repo, null!, mapper, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
+            var svc = new NotaFiscalService(repo, null!, mapper, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
             return (svc, (RepoStub)(object)repo);
         }
 

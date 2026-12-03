@@ -25,6 +25,9 @@ public class InfNFe
     [JsonPropertyName("cobr")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Cobr? Cobr { get; set; }
+    [JsonPropertyName("infAdic")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InfAdic? InfAdic { get; set; }
 }
 
 public class Ide
@@ -67,6 +70,9 @@ public class Dest
     public string xNome { get; set; } = string.Empty;
     public int indIEDest { get; set; }
     public Endereco enderDest { get; set; } = new();
+    /// <summary>Inscrição SUFRAMA (obrigatória nas vendas com benefício ZFM/ALC).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ISUF { get; set; }
 }
 
 public class Endereco
@@ -88,6 +94,8 @@ public class Det
     public int nItem { get; set; }
     public Prod prod { get; set; } = new();
     public Imposto imposto { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? infAdProd { get; set; }
 }
 
 public class Prod
@@ -105,15 +113,28 @@ public class Prod
     public string uTrib { get; set; } = string.Empty;
     public decimal qTrib { get; set; }
     public decimal vUnTrib { get; set; }
+    // Rateio do item (a SEFAZ confere os totais vFrete/vSeg/vDesc/vOutro com a soma dos itens). Omitidos quando zero.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vFrete { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vSeg { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vDesc { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vOutro { get; set; }
     public int indTot { get; set; } = 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CEST { get; set; }
+    /// <summary>Código de benefício fiscal da UF (ex.: SP010840 na SUFRAMA).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? cBenef { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xPed { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? nItemPed { get; set; }
 }
+
+// ---- Impostos do item. Nomes = schemas NfeSefaz* do swagger da ACBr API. Exatamente UM grupo de ICMS/PIS/COFINS
+// ---- é preenchido (os demais ficam null e não são serializados). Montados por BLL/Tributacao/NfeImpostoMapper.
 
 public class Imposto
 {
     public ICMS ICMS { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IPI? IPI { get; set; }
     public PIS PIS { get; set; } = new();
     public COFINS COFINS { get; set; } = new();
-    public IPI IPI { get; set; } = new();
     // Reforma tributaria (item): so enviado quando ha IBS/CBS a informar (>= 2027-01-01 e valor > 0).
     [JsonPropertyName("IBSCBS")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -122,47 +143,152 @@ public class Imposto
 
 public class IPI
 {
-    public string cEnq { get; set; } = "07";
-    public IPITrib IPITrib { get; set; }
+    public string cEnq { get; set; } = "999";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IPITrib? IPITrib { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IPINT? IPINT { get; set; }
 }
 
+/// <summary>IPI tributado/com valor: CST 00, 49, 50, 99.</summary>
 public class IPITrib
 {
-    public string CST { get; set; } = "50";
+    public string CST { get; set; } = string.Empty;
     public decimal vBC { get; set; }
-    public decimal pIPI { get; set; } 
+    public decimal pIPI { get; set; }
     public decimal vIPI { get; set; }
+}
+
+/// <summary>IPI não tributado: CST 01-05, 51-55.</summary>
+public class IPINT
+{
+    public string CST { get; set; } = string.Empty;
 }
 
 public class ICMS
 {
-    public ICMSSN102 ICMSSN102 { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS00? ICMS00 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS40? ICMS40 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS90? ICMS90 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMSSN101? ICMSSN101 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMSSN102? ICMSSN102 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMSSN900? ICMSSN900 { get; set; }
 }
 
+/// <summary>CST 00 - tributada integralmente.</summary>
+public class ICMS00
+{
+    public int orig { get; set; }
+    public string CST { get; set; } = "00";
+    public int modBC { get; set; } = 3; // 3 = valor da operação
+    public decimal vBC { get; set; }
+    public decimal pICMS { get; set; }
+    public decimal vICMS { get; set; }
+}
+
+/// <summary>CST 40 (isenta), 41 (não tributada), 50 (suspensão); desoneração SUFRAMA quando informada.</summary>
+public class ICMS40
+{
+    public int orig { get; set; }
+    public string CST { get; set; } = "40";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vICMSDeson { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? motDesICMS { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? indDeduzDeson { get; set; }
+}
+
+/// <summary>CST 90 - outras.</summary>
+public class ICMS90
+{
+    public int orig { get; set; }
+    public string CST { get; set; } = "90";
+    public int modBC { get; set; } = 3;
+    public decimal vBC { get; set; }
+    public decimal pICMS { get; set; }
+    public decimal vICMS { get; set; }
+}
+
+/// <summary>Simples - CSOSN 101 (com permissão de crédito, art. 23 LC 123).</summary>
+public class ICMSSN101
+{
+    public int orig { get; set; }
+    public string CSOSN { get; set; } = "101";
+    public decimal pCredSN { get; set; }
+    public decimal vCredICMSSN { get; set; }
+}
+
+/// <summary>Simples - CSOSN 102, 103, 300, 400.</summary>
 public class ICMSSN102
 {
     public int orig { get; set; }
     public string CSOSN { get; set; } = "102";
 }
 
-public class PIS
+/// <summary>Simples - CSOSN 900 (outros; ex.: devolução com destaque).</summary>
+public class ICMSSN900
 {
-    public PISNT PISNT { get; set; } = new();
+    public int orig { get; set; }
+    public string CSOSN { get; set; } = "900";
+    public int modBC { get; set; } = 3;
+    public decimal vBC { get; set; }
+    public decimal pICMS { get; set; }
+    public decimal vICMS { get; set; }
 }
 
+public class PIS
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PISAliq? PISAliq { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PISNT? PISNT { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PISOutr? PISOutr { get; set; }
+}
+
+/// <summary>CST 01, 02.</summary>
+public class PISAliq
+{
+    public string CST { get; set; } = "01";
+    public decimal vBC { get; set; }
+    public decimal pPIS { get; set; }
+    public decimal vPIS { get; set; }
+}
+
+/// <summary>CST 04-09.</summary>
 public class PISNT
 {
     public string CST { get; set; } = "07";
 }
 
+/// <summary>CST 49-99.</summary>
+public class PISOutr
+{
+    public string CST { get; set; } = "99";
+    public decimal vBC { get; set; }
+    public decimal pPIS { get; set; }
+    public decimal vPIS { get; set; }
+}
+
 public class COFINS
 {
-    public COFINSNT COFINSNT { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public COFINSAliq? COFINSAliq { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public COFINSNT? COFINSNT { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public COFINSOutr? COFINSOutr { get; set; }
+}
+
+public class COFINSAliq
+{
+    public string CST { get; set; } = "01";
+    public decimal vBC { get; set; }
+    public decimal pCOFINS { get; set; }
+    public decimal vCOFINS { get; set; }
 }
 
 public class COFINSNT
 {
     public string CST { get; set; } = "07";
+}
+
+public class COFINSOutr
+{
+    public string CST { get; set; } = "99";
+    public decimal vBC { get; set; }
+    public decimal pCOFINS { get; set; }
+    public decimal vCOFINS { get; set; }
 }
 
 public class Total
@@ -202,6 +328,31 @@ public class ICMSTot
 public class Transp
 {
     public int modFrete { get; set; } = 9;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Transporta? transporta { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Vol>? vol { get; set; }
+}
+
+public class Transporta
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CNPJ { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xNome { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? IE { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xEnder { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xMun { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? UF { get; set; }
+}
+
+public class Vol
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? qVol { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? esp { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? pesoL { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? pesoB { get; set; }
+}
+
+public class InfAdic
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? infCpl { get; set; }
 }
 
 public class Pag
@@ -218,7 +369,7 @@ public class DetPag
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public decimal? vPag { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? xPag { get; set; } // descri��o do pagamento (obrigat�rio para tPag=99)
+    public string? xPag { get; set; } // descrição do pagamento (obrigatório para tPag=99)
 }
 
 

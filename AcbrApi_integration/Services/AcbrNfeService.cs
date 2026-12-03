@@ -1,5 +1,6 @@
 ﻿using AcbrApi_integration.Interfaces;
 using AcbrApi_integration.Models;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
 using System.Net;
@@ -47,7 +48,7 @@ namespace AcbrApi_integration.Services
 
         public async Task<byte[]> ObterPreviaPdfAsync(
             string empresaKey,
-            EmitirNfeRequest request,
+            JsonObject request,
             bool logotipo = false,
             bool nomeFantasia = false,
             string formato = "padrao",
@@ -85,7 +86,7 @@ namespace AcbrApi_integration.Services
 
         public async Task<EmitirNfeResponse> EmitirNfeAsync(
             string empresaKey,
-            EmitirNfeRequest request,
+            JsonObject request,
             CancellationToken cancellationToken = default)
         {
             var response = await SendJsonWithRetryAsync(

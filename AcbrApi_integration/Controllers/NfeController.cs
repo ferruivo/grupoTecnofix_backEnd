@@ -1,5 +1,6 @@
 ﻿using AcbrApi_integration.Interfaces;
 using AcbrApi_integration.Models;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Mvc;
 using System.Text;
 
@@ -17,7 +18,7 @@ namespace AcbrApi_integration.Controllers
         }
 
         [HttpPost("{empresaKey}/previa/pdf")]
-        public async Task<IActionResult> ObterPreviaPdf(string empresaKey,[FromBody] EmitirNfeRequest request,[FromQuery] bool logotipo = false,[FromQuery] bool nomeFantasia = false,[FromQuery] string formato = "padrao",[FromQuery] string mensagemRodape = "",[FromQuery] bool canhoto = true,CancellationToken cancellationToken = default)
+        public async Task<IActionResult> ObterPreviaPdf(string empresaKey,[FromBody] JsonObject request,[FromQuery] bool logotipo = false,[FromQuery] bool nomeFantasia = false,[FromQuery] string formato = "padrao",[FromQuery] string mensagemRodape = "",[FromQuery] bool canhoto = true,CancellationToken cancellationToken = default)
         {
             var pdfBytes = await _acbrNfeService.ObterPreviaPdfAsync(
                 empresaKey,
@@ -36,11 +37,11 @@ namespace AcbrApi_integration.Controllers
         }
 
         [HttpPost("{empresaKey}/emitir")]
-        public async Task<IActionResult> EmitirNfe(string empresaKey,[FromBody] EmitirNfeRequest request,CancellationToken cancellationToken)
+        public async Task<IActionResult> EmitirNfe(string empresaKey,[FromBody] JsonObject request,CancellationToken cancellationToken)
         {
             // A referência identifica a nota entre tentativas (idempotência). Quem chama (ERP) deve
             // enviá-la estável; gerar uma nova a cada chamada (ex.: baseada em relógio) permitiria duplicar a emissão.
-            if (string.IsNullOrWhiteSpace(request.Referencia))
+            if (string.IsNullOrWhiteSpace(Referencia(request)))
             {
                 return BadRequest(new { message = "A referência (referencia) da NF-e é obrigatória e deve ser estável entre tentativas." });
             }
@@ -224,5 +225,12 @@ namespace AcbrApi_integration.Controllers
 
             return Ok(response);
         }
+
+        /// <summary>
+        /// "referencia" do corpo. O corpo da emissão é repassado sem alteração à ACBr API (JsonObject): o ERP é a fonte
+        /// única do contrato e grupos novos (ICMS00, PISAliq, transp...) não são descartados por um modelo intermediário.
+        /// </summary>
+        private static string? Referencia(JsonObject request)
+            => request.TryGetPropertyValue("referencia", out var r) && r is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
     }
 }
