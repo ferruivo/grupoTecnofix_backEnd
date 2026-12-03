@@ -23,7 +23,25 @@ namespace GrupoTecnofix_Api.Auth
                 (Codigo: "separacaopedidos.read", Descricao: "Separação de pedidos - visualizar"),
                 (Codigo: "separacaopedidos.create", Descricao: "Separação de pedidos - separar/estornar"),
                 (Codigo: "notafiscal.delete", Descricao: "Nota fiscal - excluir (não transmitida)"),
-                (Codigo: "notafiscal.transmit", Descricao: "Nota fiscal - transmitir")
+                (Codigo: "notafiscal.transmit", Descricao: "Nota fiscal - transmitir"),
+                (Codigo: "financeiro.receber.read", Descricao: "Financeiro - contas a receber - visualizar"),
+                (Codigo: "financeiro.receber.create", Descricao: "Financeiro - contas a receber - criar"),
+                (Codigo: "financeiro.receber.update", Descricao: "Financeiro - contas a receber - alterar"),
+                (Codigo: "financeiro.receber.delete", Descricao: "Financeiro - contas a receber - excluir/cancelar"),
+                (Codigo: "financeiro.pagar.read", Descricao: "Financeiro - contas a pagar - visualizar"),
+                (Codigo: "financeiro.pagar.create", Descricao: "Financeiro - contas a pagar - criar"),
+                (Codigo: "financeiro.pagar.update", Descricao: "Financeiro - contas a pagar - alterar"),
+                (Codigo: "financeiro.pagar.delete", Descricao: "Financeiro - contas a pagar - excluir/cancelar"),
+                (Codigo: "financeiro.cobranca.read", Descricao: "Financeiro - cobranca - visualizar"),
+                (Codigo: "financeiro.cobranca.create", Descricao: "Financeiro - cobranca - gerar remessa/processar retorno"),
+                (Codigo: "financeiro.cobranca.update", Descricao: "Financeiro - cobranca - alterar"),
+                (Codigo: "financeiro.cobranca.delete", Descricao: "Financeiro - cobranca - excluir"),
+                (Codigo: "financeiro.cadastros.read", Descricao: "Financeiro - cadastros (contas, plano, tipos) - visualizar"),
+                (Codigo: "financeiro.cadastros.create", Descricao: "Financeiro - cadastros - criar"),
+                (Codigo: "financeiro.cadastros.update", Descricao: "Financeiro - cadastros - alterar"),
+                (Codigo: "financeiro.cadastros.delete", Descricao: "Financeiro - cadastros - excluir"),
+                (Codigo: "financeiro.baixar", Descricao: "Financeiro - baixar parcelas"),
+                (Codigo: "financeiro.estornar", Descricao: "Financeiro - estornar baixas")
             };
             foreach (var np in novasPermissoes)
             {

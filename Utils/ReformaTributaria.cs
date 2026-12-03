@@ -32,6 +32,19 @@ namespace GrupoTecnofix_Api.Utils
             => dataEmissao >= InicioCompoeTotal;
 
         /// <summary>
+        /// Parcela da reforma (CBS + IBS UF + IBS Mun + IS) que compoe o total da nota; 0 antes de 2027-01-01.
+        /// FONTE UNICA: usada por CalcularValorTotalNota (ValorNota) e pela emissao (vNFTot = vNF + este valor).
+        /// </summary>
+        public static decimal CalcularValorReforma(DateOnly dataEmissao, decimal valorCbs, decimal valorIbsUf, decimal valorIbsMunicipio, decimal valorIs)
+            => IbsCbsCompoeTotal(dataEmissao)
+                ? Math.Round(valorCbs + valorIbsUf + valorIbsMunicipio + valorIs, 2, MidpointRounding.AwayFromZero)
+                : 0m;
+
+        /// <summary>SUFRAMA: vNF deduz a desoneracao do ICMS (vNF = total - vICMSDeson).</summary>
+        public static decimal DeduzirDesoneracaoIcms(decimal valorNota, decimal valorDesoneracaoIcms)
+            => Math.Round(valorNota - valorDesoneracaoIcms, 2, MidpointRounding.AwayFromZero);
+
+        /// <summary>
         /// Total da nota (vNF): produtos - desconto + frete + seguro + despesas + IPI + ICMS ST (+ II),
         /// e IBS/CBS/IS somente quando a data de emissão for >= 2027-01-01.
         /// </summary>
@@ -59,8 +72,7 @@ namespace GrupoTecnofix_Api.Utils
                 + valorIcmsSt
                 + valorImportacao;
 
-            if (IbsCbsCompoeTotal(dataEmissao))
-                total += valorCbs + valorIbsUf + valorIbsMunicipio + valorIs;
+            total += CalcularValorReforma(dataEmissao, valorCbs, valorIbsUf, valorIbsMunicipio, valorIs);
 
             return Math.Round(total, 2, MidpointRounding.AwayFromZero);
         }

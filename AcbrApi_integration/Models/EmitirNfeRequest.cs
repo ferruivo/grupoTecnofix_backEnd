@@ -39,6 +39,11 @@ public class InfNFe
 
     [JsonPropertyName("pag")]
     public Pag Pag { get; set; } = new();
+
+    // Presente somente quando ha cobranca (saida de venda); omitido caso contrario.
+    [JsonPropertyName("cobr")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Cobr? Cobr { get; set; }
 }
 
 public class Ide
@@ -127,6 +132,10 @@ public class Imposto
     public PIS PIS { get; set; } = new();
     public COFINS COFINS { get; set; } = new();
     public IPI IPI { get; set; } = new();
+    // Reforma tributaria (item): so enviado quando ha IBS/CBS a informar (>= 2027-01-01 e valor > 0).
+    [JsonPropertyName("IBSCBS")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IbsCbsItem? IBSCBS { get; set; }
 }
 
 public class IPI
@@ -177,6 +186,12 @@ public class COFINSNT
 public class Total
 {
     public ICMSTot ICMSTot { get; set; } = new();
+    // Reforma tributaria (totais): omitidos quando nao ha IBS/CBS a informar.
+    [JsonPropertyName("IBSCBSTot")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IbsCbsTot? IBSCBSTot { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? vNFTot { get; set; }
 }
 
 public class ICMSTot
@@ -214,8 +229,83 @@ public class Pag
 
 public class DetPag
 {
-    public int indPag { get; set; }
+    // Omitido (null) quando tPag = 90 (sem pagamento).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? indPag { get; set; }
     public string tPag { get; set; } = string.Empty;
-    public decimal vPag { get; set; }
-    public string xPag { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? vPag { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? xPag { get; set; }
+}
+
+/// <summary>Cobranca (fat + dup). Nomes = tags do XML da NF-e (mesma convencao dos demais grupos); NAO confirmado na doc da ACBr API.</summary>
+public class Cobr
+{
+    public Fat fat { get; set; } = new();
+    public List<Dup> dup { get; set; } = new();
+}
+
+public class Fat
+{
+    public string nFat { get; set; } = string.Empty;
+    public decimal vOrig { get; set; }
+    public decimal vDesc { get; set; }
+    public decimal vLiq { get; set; }
+}
+
+public class Dup
+{
+    public string nDup { get; set; } = string.Empty;
+    public DateOnly dVenc { get; set; }
+    public decimal vDup { get; set; }
+}
+
+// ---- Reforma tributaria (IBS/CBS): nomes conforme swagger NfeSefazTribNFe/NfeSefazCIBSNFe/NfeSefazIBSCBSMonoTot ----
+public class IbsCbsItem
+{
+    [JsonPropertyName("CST")] public string? CST { get; set; }
+    public string? cClassTrib { get; set; }
+    public IbsCbsItemGrupo gIBSCBS { get; set; } = new();
+}
+
+public class IbsCbsItemGrupo
+{
+    public decimal vBC { get; set; }
+    public GIbsUfItem gIBSUF { get; set; } = new();
+    public GIbsMunItem gIBSMun { get; set; } = new();
+    public decimal vIBS { get; set; }
+    public GCbsItem gCBS { get; set; } = new();
+}
+
+public class GIbsUfItem { public decimal pIBSUF { get; set; } public decimal vIBSUF { get; set; } }
+public class GIbsMunItem { public decimal pIBSMun { get; set; } public decimal vIBSMun { get; set; } }
+public class GCbsItem { public decimal pCBS { get; set; } public decimal vCBS { get; set; } }
+
+public class IbsCbsTot
+{
+    public decimal vBCIBSCBS { get; set; }
+    public GIbsTot gIBS { get; set; } = new();
+    public GCbsTot gCBS { get; set; } = new();
+}
+
+public class GIbsTot
+{
+    public GIbsUfTot gIBSUF { get; set; } = new();
+    public GIbsMunTot gIBSMun { get; set; } = new();
+    public decimal vIBS { get; set; }
+    public decimal vCredPres { get; set; }
+    public decimal vCredPresCondSus { get; set; }
+}
+
+public class GIbsUfTot { public decimal vDif { get; set; } public decimal vDevTrib { get; set; } public decimal vIBSUF { get; set; } }
+public class GIbsMunTot { public decimal vDif { get; set; } public decimal vDevTrib { get; set; } public decimal vIBSMun { get; set; } }
+
+public class GCbsTot
+{
+    public decimal vDif { get; set; }
+    public decimal vDevTrib { get; set; }
+    public decimal vCBS { get; set; }
+    public decimal vCredPres { get; set; }
+    public decimal vCredPresCondSus { get; set; }
 }

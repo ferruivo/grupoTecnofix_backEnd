@@ -11,6 +11,7 @@ public partial class AppDbContext
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder)
     {
         ConfigurarTributacao(modelBuilder); // AppDbContext.Tributacao.cs
+        ConfigurarFinanceiro(modelBuilder); // AppDbContext.Financeiro.cs
 
         modelBuilder.Entity<ConsumoloteEtiqueta>(entity =>
         {

@@ -1,5 +1,7 @@
 ﻿using AutoMapper;
+using GrupoTecnofix_Api.BLL.Financeiro;
 using GrupoTecnofix_Api.BLL.Interfaces;
+using GrupoTecnofix_Api.BLL.Tributacao;
 using GrupoTecnofix_Api.Data.Interface;
 using GrupoTecnofix_Api.Dtos;
 using GrupoTecnofix_Api.Dtos.Acbr;
@@ -26,8 +28,9 @@ namespace GrupoTecnofix_Api.BLL.Services
         private readonly IFornecedoresService _fornecedoresService;
         private readonly IMunicipiosRepository _municipiosRepo;
         private readonly IProdutosService _produtosService;
-        private readonly ICondicoesPagamentoService _condicoesPagamentoService;
         private readonly INotaFiscalPreviewService _previewService;
+        private readonly IReceberGeradorService _receberGerador;
+        private readonly ICobrancaNfeService _cobrancaNfe;
 
         public NotaFiscalService(
             INotaFiscalRepository repo,
@@ -41,10 +44,13 @@ namespace GrupoTecnofix_Api.BLL.Services
             IFornecedoresService fornecedoresService,
             IMunicipiosRepository municipiosRepo,
             IProdutosService produtosService,
-            ICondicoesPagamentoService condicoesPagamentoService,
-            INotaFiscalPreviewService previewService)
+            INotaFiscalPreviewService previewService,
+            IReceberGeradorService receberGerador,
+            ICobrancaNfeService cobrancaNfe)
         {
+            _cobrancaNfe = cobrancaNfe;
             _previewService = previewService;
+            _receberGerador = receberGerador;
             _repo = repo;
             _currentUser = currentUser;
             _mapper = mapper;
@@ -56,7 +62,6 @@ namespace GrupoTecnofix_Api.BLL.Services
             _fornecedoresService = fornecedoresService;
             _municipiosRepo = municipiosRepo;
             _produtosService = produtosService;
-            _condicoesPagamentoService = condicoesPagamentoService;
         }
 
         public async Task<List<NotaFiscalEventoResponseDto>> GetEventosAsync(long idNotaFiscal, CancellationToken ct)
@@ -497,11 +502,13 @@ namespace GrupoTecnofix_Api.BLL.Services
         /// <summary>
         /// Totais de ICMS (vBC/vICMS) vêm do motor: ele aplica a regra do Simples (zera, exceto naturezas 1 e 5).
         /// </summary>
-        private static void AplicarTotaisIcmsDoMotor(NotaFiscal nota, NotaFiscalPreviewResponseDto? preview)
+        internal static void AplicarTotaisIcmsDoMotor(NotaFiscal nota, NotaFiscalPreviewResponseDto? preview)
         {
             if (preview == null) return;
             nota.BaseIcms = preview.BaseIcms;
             nota.ValorIcms = preview.ValorIcms;
+            // SUFRAMA: vNF deduz o vICMSDeson (CalcularAsync reinicia ValorNota a cada chamada, entao a deducao nao se acumula).
+            nota.ValorNota = ReformaTributaria.DeduzirDesoneracaoIcms(nota.ValorNota, preview.ValorDesoneracaoIcms);
         }
 
         public async Task DeleteAsync(
@@ -544,8 +551,10 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             await _repo.AddEventoAsync(evento, ct);
 
+            var transicionouParaCancelada = false;
             if (evento.TipoEvento.Equals("CANCELAMENTO", StringComparison.OrdinalIgnoreCase))
             {
+                transicionouParaCancelada = !string.Equals(nota.Status, "CANCELADA", StringComparison.OrdinalIgnoreCase);
                 nota.Status = "CANCELADA";
                 nota.DataCancelamento = DateTime.Now;
                 nota.UsuarioCancelamento = dto.Usuario;
@@ -556,6 +565,9 @@ namespace GrupoTecnofix_Api.BLL.Services
             }
 
             await _repo.SaveAsync(ct);
+
+            if (transicionouParaCancelada)
+                await _receberGerador.AposCancelarAsync(nota.IdNotaFiscal, true);
         }
 
         public async Task EmitirAsync(
@@ -610,12 +622,26 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         private async Task EmitirReservadaAsync(NotaFiscal nota, Action marcarResultadoDefinido, CancellationToken ct)
         {
+            // dhEmi que sera transmitido (legado: data da NF). A reforma (IBS/CBS no total) e decidida por ESTA data.
+            var dhEmi = ResolverDhEmi(nota.DataEmissao, DateTimeOffset.Now);
+            var dataTransmitida = DateOnly.FromDateTime(dhEmi.DateTime);
+            ValidarMesmoRegimeDaReforma(nota.DataEmissao, dataTransmitida);
+
             var previewMotor = await AplicarTributosDoPreviewAsync(nota, ct);
             await _calculoService.CalcularAsync(nota, ct);
             AplicarTotaisIcmsDoMotor(nota, previewMotor);
 
+            // Total autoritativo: o vNF efetivamente transmitido (mesmo numero em ICMSTot.vNF, vPag, fat e dup).
+            // Precisa coincidir com ValorNota (base do contas a receber) - ValorNota nao e sobrescrito.
+            var vNF = CalcularVNfTransmitida(nota, previewMotor?.ValorDesoneracaoIcms ?? 0m);
+            var valorReforma = CalcularValorReforma(nota, dataTransmitida);
+            ValidarReformaSuportada(previewMotor?.RegimeTributario, previewMotor?.Suframa ?? false,
+                previewMotor?.ValorDesoneracaoIcms ?? 0m, valorReforma);
+            ValidarTotalTransmitido(nota, vNF, dataTransmitida);
+            // vNFTot (reforma) = vNF + IBS/CBS; coincide com ValorNota (validado acima). 0 antes de 2027 / sem IBS-CBS.
+
             // Build EmitirNfeRequest
-            var request = await BuildEmitirRequestAsync(nota, ct);
+            var request = await BuildEmitirRequestAsync(nota, previewMotor, vNF, valorReforma, dhEmi, ct);
 
             // Call Acbr API
             var client = _httpFactory.CreateClient("AcbrApi");
@@ -650,6 +676,8 @@ namespace GrupoTecnofix_Api.BLL.Services
             string protocolo = null;
             DateTime? dataAutorizacao = null;
             string motivoRejeicao = null;
+            string statusRaiz = null;
+            string statusAutorizacao = null;
 
             try
             {
@@ -675,6 +703,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                     if (root.TryGetProperty("status", out var statusProp) && statusProp.ValueKind == JsonValueKind.String)
                     {
                         var statusVal = statusProp.GetString();
+                        statusRaiz = statusVal;
                         if (!string.IsNullOrWhiteSpace(statusVal) && statusVal.Equals("rejeitado", StringComparison.OrdinalIgnoreCase))
                         {
                             isError = true;
@@ -693,6 +722,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                         if (auth.TryGetProperty("status", out var authStatus) && authStatus.ValueKind == JsonValueKind.String)
                         {
                             var authStatusVal = authStatus.GetString();
+                            statusAutorizacao = authStatusVal;
                             if (!string.IsNullOrWhiteSpace(authStatusVal) && authStatusVal.Equals("rejeitado", StringComparison.OrdinalIgnoreCase))
                             {
                                 isError = true;
@@ -750,15 +780,19 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             // Map event type codes
             // 1 - AUTORIZADA, 2 - REJEITADA, 3 - CANCELADA, 4 - CANCELAMENTO REJEITADO, 5 - CARTA CORRECAO
-            string tipoEvento = isError ? "2" : "1";
+            // Só "autorizado" autoriza (e gera contas a receber). "pendente"/ausente mantém EM_PROCESSAMENTO; "denegado" = REJEITADA.
+            var decisao = NotaFiscalRespostaEmissao.Decidir(isError, statusRaiz, statusAutorizacao);
+            var autorizada = decisao.Status == "AUTORIZADA";
+            var emProcessamento = decisao.TipoEvento is null;
+            var tipoEvento = decisao.TipoEvento;
 
             // update nota
-            nota.Status = isError ? "REJEITADA" : "AUTORIZADA";
+            nota.Status = decisao.Status;
             nota.DataAlteracao = DateTime.Now;
             if (!string.IsNullOrWhiteSpace(id)) nota.IdNfe = id;
             if (!string.IsNullOrWhiteSpace(chave)) nota.ChaveAcesso = chave;
-            if (!string.IsNullOrWhiteSpace(protocolo)) nota.ProtocoloAutorizacao = protocolo;
-            if (dataAutorizacao.HasValue) nota.DataAutorizacao = dataAutorizacao.Value;
+            if (!emProcessamento && !string.IsNullOrWhiteSpace(protocolo)) nota.ProtocoloAutorizacao = protocolo;
+            if (!emProcessamento && dataAutorizacao.HasValue) nota.DataAutorizacao = dataAutorizacao.Value;
             nota.EnsureUpdateAudit(_currentUser);
 
             // add event (safe: current user may be unavailable in some contexts)
@@ -788,8 +822,19 @@ namespace GrupoTecnofix_Api.BLL.Services
                 // evento.Justificativa = motivoRejeicao; // descomente se existir o campo
             }
 
-            await _repo.AddEventoAsync(evento, ct);
+            // Em processamento (pendente/sem status): sem evento (nenhum tipo se aplica); 'Atualizar situação' registra o definitivo.
+            if (!emProcessamento)
+                await _repo.AddEventoAsync(evento, ct);
             await _repo.SaveAsync(ct);
+
+            if (emProcessamento)
+                throw new ConflictException(
+                    "A SEFAZ ainda está processando a nota (situação 'Em processamento'). " +
+                    "Use 'Atualizar situação' para consultar o resultado; as contas a receber só são geradas após a autorização.");
+
+            // Contas a receber: nunca reverte a autorizacao (falha vira PendenciaFinanceira dentro do hook).
+            if (autorizada)
+                await _receberGerador.AoAutorizarAsync(nota.IdNotaFiscal);
         }
 
         private static readonly HashSet<string> StatusNaoTransmitida = new(StringComparer.OrdinalIgnoreCase)
@@ -966,6 +1011,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                 }
 
                 var agora = DateTime.Now;
+                var statusAnterior = nota.Status;
                 nota.Status = decisao.NovoStatus;
                 if (decisao.NovoStatus == "CANCELADA") nota.DataCancelamento = agora;
                 nota.DataAlteracao = agora;
@@ -983,6 +1029,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                     Usuario = usuario
                 }, ct);
                 await _repo.SaveAsync(ct);
+
+                if (decisao.NovoStatus == "AUTORIZADA")
+                    await _receberGerador.AoAutorizarAsync(nota.IdNotaFiscal);
+                else if (decisao.NovoStatus == "CANCELADA" && !string.Equals(statusAnterior, "CANCELADA", StringComparison.OrdinalIgnoreCase))
+                    await _receberGerador.AposCancelarAsync(nota.IdNotaFiscal, true);
 
                 var mensagem = decisao.NovoStatus == "REJEITADA" && !string.IsNullOrWhiteSpace(motivo)
                     ? $"{decisao.Mensagem} Motivo: {motivo}"
@@ -1032,8 +1083,81 @@ namespace GrupoTecnofix_Api.BLL.Services
             return 1;
         }
 
-        private async Task<EmitirNfeRequestLocal> BuildEmitirRequestAsync(NotaFiscal nota, CancellationToken ct)
+        /// <summary>
+        /// ide.dhEmi. LEGADO: dEmi/dSaiEnt = data da propria NF (ZqryNfemissao), a mesma que gera dVenc/parcelas.
+        /// Espelha o legado: usa a data da NF (hora = agora) quando ela e hoje ou passada (ate 29 dias) (a SEFAZ rejeita
+        /// emissao futura e muito atrasada, rej. 228; aqui so se atraso < 30 dias); fora dessa janela mantem agora (data da NF segue valendo p/ parcelas).
+        /// </summary>
+        internal static DateTimeOffset ResolverDhEmi(DateOnly dataEmissao, DateTimeOffset agora)
         {
+            var hoje = DateOnly.FromDateTime(agora.DateTime);
+            var atraso = hoje.DayNumber - dataEmissao.DayNumber;
+            if (atraso < 0 || atraso >= 30) return agora;
+            return new DateTimeOffset(dataEmissao.ToDateTime(TimeOnly.FromDateTime(agora.DateTime)), agora.Offset);
+        }
+
+        /// <summary>Valor da reforma (IBS/CBS/IS) no total da nota (0 antes de 2027-01-01): mesma funcao que compoe ValorNota.</summary>
+        internal static decimal CalcularValorReforma(NotaFiscal nota) => CalcularValorReforma(nota, nota.DataEmissao);
+
+        /// <summary>Idem, decidindo a reforma pela data efetivamente transmitida no dhEmi.</summary>
+        internal static decimal CalcularValorReforma(NotaFiscal nota, DateOnly dataTransmitida)
+            => ReformaTributaria.CalcularValorReforma(dataTransmitida, nota.ValorCbs, nota.ValorIbsUf, nota.ValorIbsMunicipio, nota.ValorIs);
+
+        /// <summary>
+        /// ValorNota/receber foram calculados com DataEmissao; o XML usa a data do dhEmi. Se as duas caem em regimes
+        /// diferentes da reforma (antes/depois de 2027-01-01) os totais divergiriam: bloqueia, sem alterar datas.
+        /// </summary>
+        internal static void ValidarMesmoRegimeDaReforma(DateOnly dataEmissaoNf, DateOnly dataTransmitida)
+        {
+            if (ReformaTributaria.IbsCbsCompoeTotal(dataEmissaoNf) != ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida))
+                throw new BadRequestException(
+                    $"A data de emissão da NF ({dataEmissaoNf:dd/MM/yyyy}) e a data transmitida ({dataTransmitida:dd/MM/yyyy}) ficam em regimes diferentes da reforma tributária; ajuste a data da NF.");
+        }
+
+        /// <summary>Casos da reforma ainda nao suportados na emissao (bloqueiam so quando ha IBS/CBS a informar).</summary>
+        internal static void ValidarReformaSuportada(string? regimeTributario, bool suframa, decimal vICMSDeson, decimal valorReforma)
+        {
+            if (valorReforma == 0m) return;
+            if (string.Equals(regimeTributario?.Trim(), "SIMPLES", StringComparison.OrdinalIgnoreCase))
+                throw new BadRequestException("Simples Nacional sob a reforma ainda não suportado: confirmar regra com o contador.");
+            if (suframa || vICMSDeson > 0m)
+                throw new BadRequestException("NF com desoneração SUFRAMA/ZFM e IBS/CBS ainda não suportada na emissão (tratamento gALCZFMCBS não suportado).");
+        }
+
+        /// <summary>vNF transmitido: formula atual (sem ST/II/IBS-CBS) menos o vICMSDeson (SUFRAMA).</summary>
+        internal static decimal CalcularVNfTransmitida(NotaFiscal nota, decimal vICMSDeson)
+            => ReformaTributaria.DeduzirDesoneracaoIcms(
+                Math.Round((nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias) - nota.ValorDesconto, 2),
+                vICMSDeson);
+
+        /// <summary>
+        /// ValorNota (base do receber) inclui ST/II/IBS-CBS; o vNF transmitido nao. Se divergirem, bloqueia ANTES da SEFAZ
+        /// para nao transmitir cobranca/pagamento diferente do que sera cobrado.
+        /// </summary>
+        internal static void ValidarTotalTransmitido(NotaFiscal nota, decimal vNF) => ValidarTotalTransmitido(nota, vNF, nota.DataEmissao);
+
+        internal static void ValidarTotalTransmitido(NotaFiscal nota, decimal vNF, DateOnly dataTransmitida)
+        {
+            // Reforma (>= 2027-01-01): a UNICA diferenca permitida entre ValorNota e o vNF (mundo ICMS) sao os valores
+            // IBS/CBS (vNFTot = vNF + reforma, enviado no XML). ST/II continuam bloqueando (vST/vII nao sao transmitidos).
+            // Imposto Seletivo: o motor nao o gera e nao ha grupo IS por item no request -> bloqueia se > 0.
+            if (ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida) && nota.ValorIs != 0m)
+                throw new BadRequestException("Imposto Seletivo (IS) ainda não suportado na emissão.");
+            var valorNota = Math.Round(nota.ValorNota, 2, MidpointRounding.AwayFromZero);
+            var totalEsperado = Math.Round(vNF + CalcularValorReforma(nota, dataTransmitida), 2, MidpointRounding.AwayFromZero);
+            if (valorNota != totalEsperado)
+            {
+                var pt = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+                throw new BadRequestException(
+                    $"NF com ST/II/IBS-CBS no total ainda não suportada na emissão: o vNF mais IBS/CBS ({totalEsperado.ToString("N2", pt)}) difere do valor da nota ({valorNota.ToString("N2", pt)}).");
+            }
+        }
+
+        private async Task<EmitirNfeRequestLocal> BuildEmitirRequestAsync(NotaFiscal nota, NotaFiscalPreviewResponseDto? previewMotor, decimal vNF, decimal valorReforma, DateTimeOffset dhEmi, CancellationToken ct)
+        {
+            var vICMSDeson = previewMotor?.ValorDesoneracaoIcms ?? 0m;
+            // Flag SUFRAMA explicito (mesmo do motor: Cliente.Suframa) OU desoneracao calculada.
+            var suframa = (previewMotor?.Suframa ?? false) || vICMSDeson > 0m;
             var req = new EmitirNfeRequestLocal();
 
             req.Ambiente = _configuration.GetSection("AcbrApi")["Ambiente"] ?? "homologacao"; // ou "PRODUCAO" dependendo do ambiente configurado
@@ -1082,7 +1206,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (cNF == nota.NumeroNota) cNF++; // cNF não pode ser igual ao nNF
             req.InfNFe.Ide.cNF = cNF.ToString();
             req.InfNFe.Ide.natOp = nota.TipoOperacao ?? "VENDA";
-            req.InfNFe.Ide.dhEmi = DateTimeOffset.Now;
+            req.InfNFe.Ide.dhEmi = dhEmi;
             req.InfNFe.Ide.tpNF = 1; // saída
             req.InfNFe.Ide.idDest = 1; // interna
             req.InfNFe.Ide.tpEmis = 1;
@@ -1100,30 +1224,28 @@ namespace GrupoTecnofix_Api.BLL.Services
             req.InfNFe.Total.ICMSTot.vIPI = nota.ValorIpi;
             req.InfNFe.Total.ICMSTot.vOutro = nota.ValorDespesasAcessorias;
             // Calcular vNF conforme regra SEFAZ: vNF = vProd + vFrete + vSeg + vOutro - vDesc
-            req.InfNFe.Total.ICMSTot.vNF = Math.Round(
-                (nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias) - nota.ValorDesconto,
-                2
-            );
+            req.InfNFe.Total.ICMSTot.vNF = vNF;
+            // RISCO FISCAL SUFRAMA (decisao do usuario, opcao A): vNF = formula - vICMSDeson (mesma regra do ValorNota/receber).
+            // PORÉM o Det abaixo e FIXO (ICMSSN102/CSOSN 102, PIS/COFINS NT 07): nao envia vICMSDeson/CST 40/cBenef/motDesICMS=7/
+            // indDeduzDeson=1 por item. Sem isso a SEFAZ tende a rejeitar (610 e vICMSDeson do total != soma dos itens) ate o
+            // mapeamento de itens SUFRAMA ser construido (ver task-10a-report.md, RISCO FISCAL SUFRAMA).
+            req.InfNFe.Total.ICMSTot.vICMSDeson = vICMSDeson;
 
-            // Pagamentos (obter da condição de pagamento ligada à nota)
-            try
+            // Pagamento (tPag por CFOP) e cobrança cobr/fat/dup: parcelas da fonte única (mesmas do contas a receber), total = vNF.
+            // Lança BadRequestException (antes da SEFAZ) se a NF exige cobrança e a condição de pagamento é inválida.
+            // Reforma: vPag/fat/dup/parcelas (e o receber, via ValorNota) usam vNFTot = vNF + reforma; ICMSTot.vNF continua o vNF.
+            // (UNVERIFIED: a doc/swagger nao diz se a soma de detPag/cobr e conferida contra vNF ou vNFTot; ver task-10c-report.)
+            var vNFTot = Math.Round(vNF + valorReforma, 2, MidpointRounding.AwayFromZero);
+            if (valorReforma != 0m)
             {
-                if (nota.IdPagamento.HasValue)
-                {
-                    var cond = await _condicoesPagamentoService.GetByIdAsync(nota.IdPagamento.Value, ct);
-                    if (cond != null)
-                    {
-                        var valores = new List<DetPag>();
-                        // Se tPag for 99, preencher xPag obrigatoriamente
-                        valores.Add(new DetPag { indPag = 0, tPag = "99", vPag = nota.ValorNota, xPag = "OUTROS" });
-                        req.InfNFe.Pag.detPag = valores;
-                    }
-                }
+                req.InfNFe.Total.vNFTot = vNFTot;
+                req.InfNFe.Total.IBSCBSTot = IbsCbsNfeMapper.MapearTotais(nota);
             }
-            catch
-            {
-                // ignore errors retrieving condição pagamento
-            }
+            var cobranca = await _cobrancaNfe.MontarAsync(nota, vNFTot, vICMSDeson, suframa, ct);
+            req.InfNFe.Pag = cobranca.Pag;
+            req.InfNFe.Cobr = cobranca.Cobr;
+            // Sem ajuste silencioso: dVenc anterior ao dhEmi transmitido bloqueia ANTES da SEFAZ (NF antiga ou condicao incoerente).
+            CobrancaNfeBuilder.ValidarVencimentos(cobranca.Cobr, DateOnly.FromDateTime(req.InfNFe.Ide.dhEmi.DateTime));
 
             // Destinatario
             if (nota.IdDestinatario.HasValue)
@@ -1228,6 +1350,10 @@ namespace GrupoTecnofix_Api.BLL.Services
                     imposto = new Imposto()
                 };
 
+                // Reforma (IBS/CBS): mapeia o que o motor gravou (sem recalcular); so >= 2027 e com valor > 0.
+                if (valorReforma != 0m)
+                    det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(it.NotaFiscalItemTributos);
+
                 // map tributos (simple mapping)
                 if (it.NotaFiscalItemTributos != null)
                 {
@@ -1273,6 +1399,9 @@ namespace GrupoTecnofix_Api.BLL.Services
             var nota = await _repo.GetByIdForUpdateAsync(idNotaFiscal, ct);
             if (nota is null || string.IsNullOrEmpty(nota.IdNfe))
                 throw new KeyNotFoundException("Nota fiscal não encontrada ou sem IdNfe.");
+
+            // Bloqueia ANTES de chamar a SEFAZ se houver parcela baixada (estornar primeiro).
+            await _receberGerador.AntesDeCancelarAsync(idNotaFiscal);
 
             var empresaKey = _configuration.GetAcbrEmpresaKey();
             var client = _httpFactory.CreateClient("AcbrApi");
@@ -1337,6 +1466,9 @@ namespace GrupoTecnofix_Api.BLL.Services
             };
             await _repo.AddEventoAsync(evento, ct);
             await _repo.SaveAsync(ct);
+
+            if (isSuccess)
+                await _receberGerador.AposCancelarAsync(nota.IdNotaFiscal, false);
 
             var dto = new NotaFiscalEventoResponseDto
             {
