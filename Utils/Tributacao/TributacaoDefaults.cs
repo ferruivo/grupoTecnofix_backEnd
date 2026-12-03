@@ -48,11 +48,18 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
         public const string CstIcmsSuframa = "40";
         public const string CstIpiNaoTributado = "55";
         public const string CodigoEnquadramentoIpi = "109";
+        /// <summary>cEnq padrão do IPI quando não há enquadramento específico (999 = tributação normal).</summary>
+        public const string CodigoEnquadramentoIpiPadrao = "999";
         public const string CstPisCofinsSuframa = "09";
 
         // PIS/COFINS
         public const string CstPisCofinsTributado = "01";
         public const string CstPisCofinsOutras = "99";
+        /// <summary>
+        /// Simples Nacional: PIS/COFINS recolhidos no DAS; o motor não calcula, mas o leiaute exige o grupo.
+        /// 99 (outras operações) com valores zero. CONFIRMAR COM O CONTADOR (o legado enviava 01 com zero).
+        /// </summary>
+        public const string CstPisCofinsSimples = "99";
 
         // ICMS-ST
         public const string CstIcmsSt = "10";

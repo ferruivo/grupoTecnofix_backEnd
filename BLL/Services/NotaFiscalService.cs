@@ -31,6 +31,17 @@ namespace GrupoTecnofix_Api.BLL.Services
         private readonly INotaFiscalPreviewService _previewService;
         private readonly IReceberGeradorService _receberGerador;
         private readonly ICobrancaNfeService _cobrancaNfe;
+        private readonly ITransportadorasService _transportadorasService;
+
+        /// <summary>
+        /// Serialização do request para a AcbrApi_integration (que repassa o JSON sem alteração à ACBr API):
+        /// nomes exatamente como no C# (tags da NF-e: CNPJ, ICMS00, vBC...) e grupos null omitidos.
+        /// </summary>
+        internal static readonly JsonSerializerOptions JsonEnvioAcbr = new()
+        {
+            PropertyNamingPolicy = null,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        };
 
         public NotaFiscalService(
             INotaFiscalRepository repo,
@@ -46,8 +57,10 @@ namespace GrupoTecnofix_Api.BLL.Services
             IProdutosService produtosService,
             INotaFiscalPreviewService previewService,
             IReceberGeradorService receberGerador,
-            ICobrancaNfeService cobrancaNfe)
+            ICobrancaNfeService cobrancaNfe,
+            ITransportadorasService transportadorasService)
         {
+            _transportadorasService = transportadorasService;
             _cobrancaNfe = cobrancaNfe;
             _previewService = previewService;
             _receberGerador = receberGerador;
@@ -651,7 +664,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             HttpResponseMessage response;
             try
             {
-                response = await client.PostAsJsonAsync($"api/nfe/{empresaKey}/emitir", request, ct);
+                response = await client.PostAsJsonAsync($"api/nfe/{empresaKey}/emitir", request, JsonEnvioAcbr, ct);
             }
             catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
             {
@@ -1168,9 +1181,12 @@ namespace GrupoTecnofix_Api.BLL.Services
             req.InfNFe.Ide.serie = nota.Serie;
             if (int.TryParse(nota.Modelo, out var modelo)) req.InfNFe.Ide.mod = modelo;
 
-            // Empresa (emitente)
-            var empresa = await _empresaService.GetAsync(null, ct);
-            if (empresa != null)
+            // Empresa (emitente): o regime do cadastro define CRT e a forma de tributar (Simples x normal).
+            var empresa = await _empresaService.GetAsync(null, ct)
+                ?? throw new BadRequestException("Cadastro da empresa não encontrado.");
+            var crt = NfeCabecalhoRegras.Crt(empresa.Regime);
+            var simples = crt == 1;
+            string? ufEmitente = null;
             {
                 var munEmp = await _municipiosRepo.GetByIdAsync(empresa.IdMunicipio, ct);
                 if (munEmp != null)
@@ -1185,10 +1201,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                 req.InfNFe.Emit.xNome = empresa.RazaoSocial ?? string.Empty;
                 req.InfNFe.Emit.xFant = empresa.NomeFantasia ?? string.Empty;
                 req.InfNFe.Emit.IE = empresa.InscricaoEstadual ?? "";
-                if (!int.TryParse(empresa.Regime, out var crt)) crt = 1;
+                // Antes: int.TryParse(empresa.Regime) falhava ('S'/'P'/'R') e todo emitente saía com CRT 1 (Simples).
                 req.InfNFe.Emit.CRT = crt;
                 if (munEmp != null)
                 {
+                    ufEmitente = munEmp.Uf;
                     req.InfNFe.Emit.enderEmit.xLgr = empresa.Endereco ?? string.Empty;
                     req.InfNFe.Emit.enderEmit.nro = empresa.Numero.ToString();
                     req.InfNFe.Emit.enderEmit.xBairro = empresa.Bairro ?? string.Empty;
@@ -1207,8 +1224,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             req.InfNFe.Ide.cNF = cNF.ToString();
             req.InfNFe.Ide.natOp = nota.TipoOperacao ?? "VENDA";
             req.InfNFe.Ide.dhEmi = dhEmi;
-            req.InfNFe.Ide.tpNF = 1; // saída
-            req.InfNFe.Ide.idDest = 1; // interna
+            // tpNF/idDest: definidos pelos CFOPs dos itens + UF do destinatário (ver final do método).
             req.InfNFe.Ide.tpEmis = 1;
             req.InfNFe.Ide.tpAmb = req.Ambiente.Equals("producao", StringComparison.OrdinalIgnoreCase) ? 1 : 2;
             req.InfNFe.Ide.finNFe = (int)(nota.Finalidade == 0 ? 1 : nota.Finalidade);
@@ -1275,6 +1291,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                         req.InfNFe.Dest.IE = req.InfNFe.Dest.indIEDest == 1 ? ieCliente : null;
                         // SEFAZ: operação com destinatário não contribuinte deve indicar consumidor final
                         if (req.InfNFe.Dest.indIEDest == 9) req.InfNFe.Ide.indFinal = 1;
+                        var isuf = Regex.Replace(cliente.Suframa ?? string.Empty, "\\D", string.Empty);
+                        if (isuf.Length > 0) req.InfNFe.Dest.ISUF = isuf;
                         if (cliente.Municipio != null)
                         {
                             var mun = cliente.Municipio;
@@ -1330,12 +1348,16 @@ namespace GrupoTecnofix_Api.BLL.Services
                 // vProd deve ser qTrib * vUnTrib, arredondado para 2 casas decimais
                 var vProd = Math.Round(qTrib * vUnTrib, 2);
 
+                // Impostos: exatamente o que o motor calculou e gravou, no grupo da ACBr correspondente ao CST/CSOSN.
+                var impostoItem = NfeImpostoMapper.Mapear(numeroItem, it.NotaFiscalItemTributos, simples);
+
                 var det = new Det
                 {
                     nItem = numeroItem,
                     prod = new Prod
                     {
-                        cProd = it.IdProduto.ToString(),
+                        // Código do produto (como o legado), não o id interno.
+                        cProd = FirstNonEmpty(it.CodigoProduto, prodDto?.Codigo) ?? it.IdProduto.ToString(),
                         xProd = prodDto?.Descricao ?? it.DescricaoProduto ?? string.Empty,
                         NCM = prodDto?.Ncm ?? it.Ncm ?? string.Empty,
                         CFOP = it.Cfop ?? string.Empty,
@@ -1345,54 +1367,100 @@ namespace GrupoTecnofix_Api.BLL.Services
                         vProd = vProd,
                         uTrib = unidade,
                         qTrib = qTrib,
-                        vUnTrib = vUnTrib
+                        vUnTrib = vUnTrib,
+                        // Rateio do motor (AplicarTributosDoPreviewAsync): a soma dos itens fecha com o cabeçalho.
+                        vFrete = NuloSeZero(it.ValorFrete),
+                        vSeg = NuloSeZero(it.ValorSeguro),
+                        vDesc = NuloSeZero(it.ValorDesconto),
+                        vOutro = NuloSeZero(it.ValorOutrasDespesas),
+                        CEST = FirstNonEmpty(Regex.Replace(it.Cest ?? string.Empty, "\\D", string.Empty)),
+                        cBenef = impostoItem.CodigoBeneficio,
+                        xPed = FirstNonEmpty(it.PedidoCliente?.Trim()),
+                        nItemPed = int.TryParse(it.ItemPedidoCliente?.Trim(), out var nItemPed) && nItemPed > 0 ? nItemPed : null
                     },
-                    imposto = new Imposto()
+                    imposto = impostoItem.Imposto
                 };
 
                 // Reforma (IBS/CBS): mapeia o que o motor gravou (sem recalcular); so >= 2027 e com valor > 0.
                 if (valorReforma != 0m)
                     det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(it.NotaFiscalItemTributos);
 
-                // map tributos (simple mapping)
-                if (it.NotaFiscalItemTributos != null)
-                {
-                    foreach (var tr in it.NotaFiscalItemTributos)
-                    {
-                        var tipo = tr.TipoTributo?.ToUpperInvariant();
-                        if (tipo == "PIS")
-                        {
-                            det.imposto.PIS.PISNT = new PISNT { CST = "07" };
-                        }
-                        else if (tipo == "COFINS")
-                        {
-                            det.imposto.COFINS.COFINSNT = new COFINSNT { CST = "07" };
-                        }
-                        else if (tipo == "ICMS")
-                        {
-                            det.imposto.ICMS.ICMSSN102 = new ICMSSN102 { orig = 0, CSOSN = "102" };
-                        }
-                        else if (tipo == "IPI")
-                        {
-                            det.imposto.IPI = new IPI
-                            {
-                                cEnq = "999",
-                                IPITrib = new IPITrib
-                                {
-                                    CST = "50",
-                                    vBC = tr.BaseCalculo,
-                                    pIPI = tr.Aliquota,
-                                    vIPI = tr.Valor
-                                }
-                            };
-                        }
-                    }
-                }
-
                 req.InfNFe.Det.Add(det);
             }
+
+            // tpNF/idDest pelos CFOPs + UF do destinatário (bloqueia combinações que a SEFAZ rejeitaria).
+            var (tpNF, idDest) = NfeCabecalhoRegras.TipoEDestino(
+                req.InfNFe.Det.Select(d => d.prod.CFOP), ufEmitente, req.InfNFe.Dest.enderDest.UF);
+            req.InfNFe.Ide.tpNF = tpNF;
+            req.InfNFe.Ide.idDest = idDest;
+
+            // Totais de ICMS/PIS/COFINS = soma dos grupos enviados nos itens (a SEFAZ confere item x total).
+            NfeImpostoMapper.PreencherTotais(req.InfNFe.Total.ICMSTot, req.InfNFe.Det);
+            var vIpiItens = NfeImpostoMapper.SomarIpi(req.InfNFe.Det);
+            if (vIpiItens != Math.Round(nota.ValorIpi, 2, MidpointRounding.AwayFromZero))
+                throw new BadRequestException(
+                    $"IPI dos itens ({vIpiItens:N2}) difere do IPI da nota ({nota.ValorIpi:N2}). Recalcule a nota antes de emitir.");
+            if (Math.Abs(req.InfNFe.Total.ICMSTot.vICMSDeson - Math.Round(vICMSDeson, 2)) > 0.01m)
+                throw new BadRequestException("ICMS desonerado dos itens difere do total da nota. Recalcule a nota antes de emitir.");
+
+            // Transporte: modalidade, transportadora e volumes do cabeçalho da nota.
+            req.InfNFe.Transp = await MontarTransporteAsync(nota, ct);
+
+            // Informações complementares: texto obrigatório do Simples (com crédito de ICMS) + observações da nota.
+            var sn101 = req.InfNFe.Det.Select(d => d.imposto.ICMS.ICMSSN101).Where(g => g != null).ToList();
+            var textoSimples = NfeCabecalhoRegras.TextoSimples(simples,
+                sn101.Select(g => g!.pCredSN).FirstOrDefault(), sn101.Sum(g => g!.vCredICMSSN));
+            var infCpl = NfeCabecalhoRegras.InformacoesComplementares(textoSimples, nota.Observacao, nota.ObservacaoAdicional);
+            if (infCpl != null) req.InfNFe.InfAdic = new InfAdic { infCpl = infCpl };
+
             return req;
         }
+
+        private async Task<Transp> MontarTransporteAsync(NotaFiscal nota, CancellationToken ct)
+        {
+            var transp = new Transp { modFrete = NfeCabecalhoRegras.ModalidadeFrete(nota.TipoFrete) };
+
+            if (nota.IdTransportadora is > 0)
+            {
+                var t = await _transportadorasService.GetByIdAsync(nota.IdTransportadora.Value, ct);
+                if (t != null)
+                {
+                    var doc = Regex.Replace(t.Cnpj ?? string.Empty, "\\D", string.Empty);
+                    var ie = Regex.Replace(t.InscricaoEstadual ?? string.Empty, "\\D", string.Empty);
+                    transp.transporta = new Transporta
+                    {
+                        CNPJ = doc.Length == 14 ? doc : null,
+                        xNome = FirstNonEmpty(t.RazaoSocial?.Trim()),
+                        IE = ie.Length > 0 ? ie : null,
+                        xEnder = FirstNonEmpty($"{t.Endereco} {t.Numero} {t.Bairro}".Trim()),
+                        xMun = FirstNonEmpty(t.Municipio?.Nome),
+                        UF = FirstNonEmpty(t.Municipio?.UF)
+                    };
+                }
+            }
+
+            int? qVol = int.TryParse(nota.QtdEspecie?.Trim(), out var q) && q > 0 ? q : null;
+            var esp = FirstNonEmpty(nota.Especie?.Trim());
+            if (qVol != null || esp != null || nota.PesoLiquido > 0m || nota.PesoBruto > 0m)
+            {
+                transp.vol = new List<Vol>
+                {
+                    new()
+                    {
+                        qVol = qVol,
+                        esp = esp,
+                        pesoL = nota.PesoLiquido > 0m ? Math.Round(nota.PesoLiquido, 3) : null,
+                        pesoB = nota.PesoBruto > 0m ? Math.Round(nota.PesoBruto, 3) : null
+                    }
+                };
+            }
+            return transp;
+        }
+
+        private static string? FirstNonEmpty(params string?[] valores)
+            => valores.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+        private static decimal? NuloSeZero(decimal v) => v == 0m ? null : Math.Round(v, 2, MidpointRounding.AwayFromZero);
 
         public async Task<NotaFiscalEventoResponseDto> CancelarAsync(long idNotaFiscal, object request, CancellationToken ct)
         {

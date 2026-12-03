@@ -16,8 +16,9 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
         private static readonly IReadOnlyDictionary<string, RegraCfop> Regras =
             new Dictionary<string, RegraCfop>(StringComparer.Ordinal)
             {
-                ["5949"] = new(ZeraIcms: true),
-                ["6949"] = new(ZeraIcms: true),
+                // 5949/6949: ICMS zerado com CST 90 (outras). Antes saía o CST do produto (ex.: 00) com base zero — incoerente.
+                ["5949"] = new(ZeraIcms: true, CstIcms: "90"),
+                ["6949"] = new(ZeraIcms: true, CstIcms: "90"),
                 ["5901"] = new(ZeraIcms: true, CstIcms: "50"),
                 ["6923"] = new(ZeraIcms: true, CstIcms: "90", ZeraIpi: true, CstIpi: "99",
                                ZeraPisCofins: true, CstPisCofins: TributacaoDefaults.CstPisCofinsOutras),
