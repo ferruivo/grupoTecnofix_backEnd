@@ -29,6 +29,15 @@ namespace GrupoTecnofix_Api.Data.Repositories
         public Task<List<TributacaoDifalUf>> ListDifalUfForUpdateAsync(CancellationToken ct) =>
             _db.TributacaoDifalUfs.ToListAsync(ct);
 
+        public Task<TributacaoIbsCbsAliquota?> GetIbsCbsAliquotaAsync(int ano, CancellationToken ct) =>
+            _db.TributacaoIbsCbsAliquotas.AsNoTracking().FirstOrDefaultAsync(x => x.Ano == ano, ct);
+
+        public Task<List<TributacaoIbsCbsAliquota>> ListIbsCbsAliquotasAsync(CancellationToken ct) =>
+            _db.TributacaoIbsCbsAliquotas.AsNoTracking().OrderBy(x => x.Ano).ToListAsync(ct);
+
+        public Task<List<TributacaoIbsCbsAliquota>> ListIbsCbsAliquotasForUpdateAsync(CancellationToken ct) =>
+            _db.TributacaoIbsCbsAliquotas.ToListAsync(ct);
+
         public Task<TributacaoSimplesAliquota?> GetSimplesAliquotaAsync(int ano, int mes, CancellationToken ct) =>
             _db.TributacaoSimplesAliquotas.AsNoTracking().FirstOrDefaultAsync(x => x.Ano == ano && x.Mes == mes, ct);
 
@@ -78,14 +87,14 @@ namespace GrupoTecnofix_Api.Data.Repositories
             var cli = await (from c in _db.Clientes.AsNoTracking()
                              where c.IdCliente == id.Value
                              join m in _db.Municipios.AsNoTracking() on c.IdMunicipio equals m.IdMunicipio
-                             select new { c.Cpf, c.Cnpj, c.IdTipodocumento, c.InscricaoEstadual, m.Uf, c.Suframa, c.IpiBc }).FirstOrDefaultAsync(ct);
+                             select new { c.Cpf, c.Cnpj, c.IdTipodocumento, c.InscricaoEstadual, m.Uf, m.CodIbge, c.Suframa, c.IpiBc }).FirstOrDefaultAsync(ct);
             if (cli == null) return null;
 
             var st = await _db.TributacaoClientesSt.AsNoTracking().AnyAsync(x => x.IdCliente == id.Value && x.Ativo, ct);
             var doc = !string.IsNullOrWhiteSpace(cli.Cnpj) ? cli.Cnpj : cli.Cpf;
             // Mesma regra da emissão: IdTipodocumento 1 = CPF (não contribuinte).
             var indIe = NfeCabecalhoRegras.IndIeDest(cli.IdTipodocumento == 1, cli.InscricaoEstadual, out _);
-            return new DestinatarioTributacaoInfo(doc, cli.Uf, !string.IsNullOrWhiteSpace(cli.Suframa), cli.IpiBc, st, indIe);
+            return new DestinatarioTributacaoInfo(doc, cli.Uf, !string.IsNullOrWhiteSpace(cli.Suframa), cli.IpiBc, st, indIe, cli.CodIbge);
         }
 
         public Task<List<TributacaoExcecaoProduto>> ListExcecoesForUpdateAsync(CancellationToken ct) =>

@@ -50,10 +50,36 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     gIBSUF = new GIbsUfItem { pIBSUF = uf?.Aliquota ?? 0m, vIBSUF = uf?.Valor ?? 0m },
                     gIBSMun = new GIbsMunItem { pIBSMun = mun?.Aliquota ?? 0m, vIBSMun = mun?.Valor ?? 0m },
                     vIBS = R2((uf?.Valor ?? 0m) + (mun?.Valor ?? 0m)),
-                    gCBS = new GCbsItem { pCBS = cbs?.Aliquota ?? 0m, vCBS = cbs?.Valor ?? 0m }
+                    gCBS = new GCbsItem { pCBS = cbs?.Aliquota ?? 0m, vCBS = cbs?.Valor ?? 0m },
+                    gTribRegular = TributacaoRegular(uf, mun, cbs)
                 };
             }
             return item;
+        }
+
+        /// <summary>
+        /// gTribRegular a partir da observação gravada pelo motor (pAliqEfetReg/vTribReg) nos itens ZFM/ALC;
+        /// null quando o item não tem tributação regular.
+        /// </summary>
+        private static TribRegularItem? TributacaoRegular(params NotaFiscalItemTributo?[] ts)
+        {
+            (decimal P, decimal V)? Ler(NotaFiscalItemTributo? t)
+            {
+                var obs = NfeImpostoMapper.LerObservacao(t?.Observacao);
+                if (!obs.TryGetValue("pAliqEfetReg", out var p) || !obs.TryGetValue("vTribReg", out var v)) return null;
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                return (decimal.Parse(p, ci), decimal.Parse(v, ci));
+            }
+            var uf = Ler(ts[0]); var mun = Ler(ts[1]); var cbs = Ler(ts[2]);
+            if (uf is null && mun is null && cbs is null) return null;
+            return new TribRegularItem
+            {
+                CSTReg = IbsCbsClassificacao.CstRegular,
+                cClassTribReg = IbsCbsClassificacao.CClassTribRegular,
+                pAliqEfetRegIBSUF = uf?.P ?? 0m, vTribRegIBSUF = uf?.V ?? 0m,
+                pAliqEfetRegIBSMun = mun?.P ?? 0m, vTribRegIBSMun = mun?.V ?? 0m,
+                pAliqEfetRegCBS = cbs?.P ?? 0m, vTribRegCBS = cbs?.V ?? 0m
+            };
         }
 
         private static IbsCbsItem MapearSimples(NotaFiscalItemTributo? ibs, NotaFiscalItemTributo? cbs)

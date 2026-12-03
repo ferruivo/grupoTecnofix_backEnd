@@ -12,6 +12,9 @@ namespace GrupoTecnofix_Api.Data.Interface
         Task<List<ProdutoTributacaoInfo>> GetProdutosAsync(IEnumerable<int> ids, CancellationToken ct);
         Task<DestinatarioTributacaoInfo?> GetDestinatarioAsync(string? tipo, int? id, CancellationToken ct);
         Task<List<TributacaoDifalUf>> ListDifalUfAtivasAsync(string? uf, CancellationToken ct);
+        Task<TributacaoIbsCbsAliquota?> GetIbsCbsAliquotaAsync(int ano, CancellationToken ct);
+        Task<List<TributacaoIbsCbsAliquota>> ListIbsCbsAliquotasAsync(CancellationToken ct);
+        Task<List<TributacaoIbsCbsAliquota>> ListIbsCbsAliquotasForUpdateAsync(CancellationToken ct);
         Task<TributacaoSimplesAliquota?> GetSimplesAliquotaAsync(int ano, int mes, CancellationToken ct);
         Task<List<TributacaoSimplesAliquota>> ListSimplesAliquotasAsync(int? ano, CancellationToken ct);
 

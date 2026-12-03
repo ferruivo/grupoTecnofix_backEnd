@@ -1209,14 +1209,24 @@ namespace GrupoTecnofix_Api.BLL.Services
 
         /// <summary>
         /// Reforma a partir de 2027 (pela data transmitida):
+        ///  - Importação (planilha do despachante): bloqueada — a NF-e de importação passa a exigir IBS/CBS-importação
+        ///    e o PIS/COFINS-importação deixa de existir; o layout da planilha não traz esses valores;
         ///  - Simples: exige IBS/CBS do Simples calculado em todos os itens (alíquotas efetivas do mês cadastradas);
-        ///  - Regime normal: ainda não suportado (CBS plena sem alíquota definida aqui, fim do PIS/COFINS e
-        ///    tratamento da ZFM pendentes) — bloqueia em vez de emitir com tributos de 2026.
+        ///  - Regime normal: exige IBS/CBS (CBS plena) calculado em todos os itens (alíquotas do ano cadastradas) e
+        ///    PIS/COFINS sem valor (extintos).
         /// Antes de 2027 não bloqueia (regime normal informa IBS/CBS de teste; Simples não informa).
         /// </summary>
         internal static void ValidarReformaSuportada(string? regimeTributario, DateOnly dataTransmitida, IEnumerable<NotaFiscalItem> itens)
         {
             if (!ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida)) return;
+            var lista = itens.ToList();
+            if (lista.Count > 0 && lista.All(i => i.Importacao != null))
+                throw new BadRequestException(
+                    "Importação a partir de 2027 ainda não suportada: a NF-e de importação passa a exigir IBS/CBS-importação " +
+                    "(e o PIS/COFINS-importação deixa de existir), valores que a planilha do despachante atual não traz.");
+            static bool Tem(NotaFiscalItem i, string tipo) => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
+                .Any(t => string.Equals(t.TipoTributo?.Trim(), tipo, StringComparison.OrdinalIgnoreCase));
+            itens = lista;
             if (string.Equals(regimeTributario?.Trim(), "SIMPLES", StringComparison.OrdinalIgnoreCase))
             {
                 var semIbsCbs = itens.Where(i => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
@@ -1228,9 +1238,16 @@ namespace GrupoTecnofix_Api.BLL.Services
                         "(PUT /api/tributacao/simples-aliquotas) e recalcule a nota.");
                 return;
             }
-            throw new BadRequestException(
-                "Emissão no regime normal a partir de 2027 ainda não suportada: a CBS plena (alíquota de 2027), o fim do PIS/COFINS " +
-                "e a ZFM ainda não estão implementados no ERP.");
+            if (lista.Any(i => !Tem(i, "CBS")))
+                throw new BadRequestException(
+                    $"Regime normal a partir de 2027: cadastre as alíquotas de IBS/CBS de {dataTransmitida.Year} " +
+                    "(PUT /api/tributacao/ibscbs-aliquotas) e recalcule a nota.");
+            var comPisCofins = lista.FirstOrDefault(i => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
+                .Any(t => (string.Equals(t.TipoTributo?.Trim(), "PIS", StringComparison.OrdinalIgnoreCase)
+                           || string.Equals(t.TipoTributo?.Trim(), "COFINS", StringComparison.OrdinalIgnoreCase)) && t.Valor != 0m));
+            if (comPisCofins != null)
+                throw new BadRequestException(
+                    $"Item {comPisCofins.Item}: PIS/COFINS com valor em nota de {dataTransmitida.Year} (extintos a partir de 2027). Recalcule a nota.");
         }
 
         /// <summary>

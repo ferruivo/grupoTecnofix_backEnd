@@ -124,6 +124,8 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             if (it.Importacao != null)
             {
                 CalcularItemImportacao(e, it.Importacao, item);
+                if (e.Parametros.AnoReferencia >= TributacaoDefaults.AnoFimPisCofins)
+                    AvisoUnico(res, "Importação a partir de 2027: a NF-e exige IBS/CBS-importação, que a planilha do despachante não traz; a emissão será bloqueada.");
                 return;
             }
 
@@ -279,7 +281,7 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 AdicionarPisCofins(e, it, item, regra, valorItem, vIcms);
 
             // ---- IBS/CBS ----
-            AdicionarIbsCbs(e, item);
+            AdicionarIbsCbs(e, item, res);
         }
 
         /// <summary>
@@ -386,7 +388,12 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             var excecao = p.Excecoes.FirstOrDefault(x =>
                 string.Equals(x.CodigoProduto?.Trim(), it.CodigoProduto?.Trim(), StringComparison.OrdinalIgnoreCase));
 
-            if (!e.NaturezaVenda)
+            if (p.AnoReferencia >= TributacaoDefaults.AnoFimPisCofins)
+            {
+                // PIS/COFINS extintos (LC 214 art. 544): grupo obrigatório no leiaute, sem incidência e sem valores.
+                cstPis = cstCofins = TributacaoDefaults.CstPisCofinsExtinto;
+            }
+            else if (!e.NaturezaVenda)
             {
                 cstPis = cstCofins = TributacaoDefaults.CstPisCofinsOutras;
             }
@@ -428,16 +435,29 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         /// alíquota efetiva do mês (gTribSN), que não compõem o total da nota. Sem IBS/CBS: SUFRAMA (ZFM não tratada),
         /// Simples antes de 2027 e anos sem alíquota definida (a emissão bloqueia no regime normal).
         /// </summary>
-        private static void AdicionarIbsCbs(EntradaTributacao e, NotaFiscalPreviewItemResponseDto item)
+        private static void AdicionarIbsCbs(EntradaTributacao e, NotaFiscalPreviewItemResponseDto item, NotaFiscalPreviewResponseDto res)
         {
             var p = e.Parametros;
             var simples = p.Regime == RegimeTributario.Simples;
-            if (e.Destinatario.Suframa) return;
+            ClassificacaoIbsCbs? area = null;
+            if (e.Destinatario.Suframa)
+            {
+                // 2026: cliente SUFRAMA sem IBS/CBS (etapa 4). A partir de 2027: ZFM/ALC com tributação regular.
+                if (p.AnoReferencia < TributacaoDefaults.AnoFimPisCofins) return;
+                if (simples)
+                {
+                    AvisoUnico(res, "Simples Nacional com cliente SUFRAMA a partir de 2027 (cClassTrib 200022/200024 com gTribSN) não suportado: IBS/CBS não calculados e a emissão será bloqueada.");
+                    return;
+                }
+                area = IbsCbsClassificacao.AreaIncentivada(e.Destinatario.CodigoMunicipioIbge);
+                if (area is null)
+                    AvisoUnico(res, $"Cliente SUFRAMA fora da ZFM e das Áreas de Livre Comércio (município IBGE {e.Destinatario.CodigoMunicipioIbge?.ToString() ?? "não informado"}): IBS/CBS calculados como tributação integral (000001). Confirme com o contador.");
+            }
             if (simples ? p.AnoReferencia < TributacaoDefaults.AnoInicioIbsCbsSimples || p.AliquotasSimples is null
                         : !p.IbsCbsDefinido)
                 return;
 
-            var cls = IbsCbsClassificacao.Obter(item.Cfop, e.NaturezaVenda);
+            var cls = IbsCbsClassificacao.Obter(item.Cfop, e.NaturezaVenda, area);
 
             decimal Valor(string tipo) => item.Tributos.Where(t => t.TipoTributo == tipo).Sum(t => t.Valor);
             var difalFcp = item.Tributos.Where(t => t.TipoTributo == "ICMS_DIFAL")
@@ -446,13 +466,23 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 ? Math.Max(0m, R2(item.ValorTotal - Valor("ICMS") - Valor("PIS") - Valor("COFINS") - Valor("ICMS_DIFAL") - difalFcp))
                 : 0m;
 
-            void Add(string tipo, decimal aliq) => item.Tributos.Add(new NotaFiscalPreviewTributoDto
+            void Add(string tipo, decimal aliq)
             {
-                TipoTributo = tipo, Cst = cls.Cst, CClassTrib = cls.CClassTrib,
-                BaseCalculo = baseCalc, Aliquota = cls.Tributa ? R4(aliq) : 0m,
-                Valor = cls.Tributa ? R2(baseCalc * aliq / 100m) : 0m,
-                Observacao = simples ? "cAtivSN=" + cls.CAtivSN : null
-            });
+                // ZFM/ALC (ind_gTribRegular = 1): alíquota e valor zero; a tributação que seria devida vai na observação
+                // (pAliqEfetReg/vTribReg) para o grupo gTribRegular.
+                var regular = cls.TributacaoRegular;
+                var aliqEnvio = cls.Tributa && !regular ? R4(aliq) : 0m;
+                item.Tributos.Add(new NotaFiscalPreviewTributoDto
+                {
+                    TipoTributo = tipo, Cst = cls.Cst, CClassTrib = cls.CClassTrib,
+                    BaseCalculo = baseCalc, Aliquota = aliqEnvio,
+                    Valor = R2(baseCalc * aliqEnvio / 100m),
+                    Observacao = simples ? "cAtivSN=" + cls.CAtivSN
+                        : regular ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                            $"pAliqEfetReg={R4(aliq)};vTribReg={R2(baseCalc * aliq / 100m)}")
+                        : null
+                });
+            }
 
             if (simples)
             {
@@ -463,6 +493,11 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             Add("IBS_UF", p.AliquotaIbsUf);
             Add("IBS_MUN", p.AliquotaIbsMun);
             Add("CBS", p.AliquotaCbs);
+        }
+
+        private static void AvisoUnico(NotaFiscalPreviewResponseDto res, string aviso)
+        {
+            if (!res.Avisos.Contains(aviso)) res.Avisos.Add(aviso);
         }
 
         private static decimal DecimalObs(string? obs, string chave)

@@ -47,10 +47,17 @@ namespace GrupoTecnofix_Api.BLL.Services
                 var a = await _tribRepo.GetSimplesAliquotaAsync(dataEmissao.Year, dataEmissao.Month, ct);
                 if (a != null) aliqSimples = new AliquotasSimplesInfo(a.AliquotaIbs, a.AliquotaCbs);
             }
+            // Regime normal a partir de 2027: alíquotas de IBS/CBS do ano (CBS plena), cadastradas pelo contador.
+            Utils.Tributacao.TributacaoDefaults.AliquotasIbsCbs? aliqIbsCbs = null;
+            if (!string.Equals(empresa?.Regime?.Trim(), "S", StringComparison.OrdinalIgnoreCase) && dataEmissao.Year > 2026)
+            {
+                var a = await _tribRepo.GetIbsCbsAliquotaAsync(dataEmissao.Year, ct);
+                if (a != null) aliqIbsCbs = new(a.AliquotaIbsUf, a.AliquotaIbsMun, a.AliquotaCbs);
+            }
             var parametros = ParametrosTributarios.Resolver(
                 empresa?.Regime, empresa?.AliquotaRecIcms,
                 excecoes.Select(x => new ExcecaoProdutoInfo(x.CodigoProduto, x.CstPis, x.CstCofins)),
-                avisos, dataEmissao.Year, aliqSimples);
+                avisos, dataEmissao.Year, aliqSimples, aliqIbsCbs);
 
             var produtos = (await _tribRepo.GetProdutosAsync(dto.Itens.Select(i => i.IdProduto), ct))
                 .ToDictionary(p => p.IdProduto);
@@ -91,6 +98,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                 Documento = destInfo.Documento,
                 Uf = destInfo.Uf,
                 Suframa = destInfo.Suframa,
+                CodigoMunicipioIbge = destInfo.CodigoMunicipioIbge,
                 IpiBaseIcms = destInfo.IpiBaseIcms,
                 CalculaSt = destInfo.CalculaSt,
                 IndIeDest = destInfo.IndIeDest

@@ -203,10 +203,12 @@ public class ReformaNfeTests
     }
 
     [Fact]
-    public void Regime_normal_em_2027_bloqueia()
+    public void Regime_normal_em_2027_exige_IBS_CBS_do_ano()
     {
-        var ex = Assert.Throws<BadRequestException>(() => NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", D2027, Itens("ICMS", "CBS")));
-        Assert.Contains("regime normal a partir de 2027", ex.Message);
+        // Etapa 6: o regime normal em 2027 é emitido quando a CBS plena do ano foi calculada (antes bloqueava sempre).
+        var ex = Assert.Throws<BadRequestException>(() => NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", D2027, Itens("ICMS", "PIS")));
+        Assert.Contains("ibscbs-aliquotas", ex.Message);
+        NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", D2027, Itens("ICMS", "PIS", "COFINS", "IBS_UF", "IBS_MUN", "CBS"));
     }
 
     [Fact]

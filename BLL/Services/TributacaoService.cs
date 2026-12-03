@@ -19,7 +19,9 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             var ano = DateTime.Today.Year;
             var avisos = new List<string>();
-            var efet = ParametrosTributarios.Resolver(emp.Regime, emp.AliquotaRecIcms, null, avisos, ano);
+            var aIbs = ano > 2026 ? await _repo.GetIbsCbsAliquotaAsync(ano, ct) : null;
+            var efet = ParametrosTributarios.Resolver(emp.Regime, emp.AliquotaRecIcms, null, avisos, ano, null,
+                aIbs == null ? null : new(aIbs.AliquotaIbsUf, aIbs.AliquotaIbsMun, aIbs.AliquotaCbs));
 
             return new TributacaoParametrosDto
             {
@@ -157,6 +159,47 @@ namespace GrupoTecnofix_Api.BLL.Services
                     _repo.Add(e);
                 }
                 e.AliquotaInterna = d.AliquotaInterna; e.AliquotaFcp = d.AliquotaFcp; e.BaseDupla = d.BaseDupla; e.Ativo = d.Ativo;
+            }
+            await _repo.SaveAsync(ct);
+        }
+
+        public async Task<List<TributacaoIbsCbsAliquotaDto>> ListIbsCbsAliquotasAsync(CancellationToken ct)
+            => (await _repo.ListIbsCbsAliquotasAsync(ct))
+                .Select(x => new TributacaoIbsCbsAliquotaDto { Ano = x.Ano, AliquotaIbsUf = x.AliquotaIbsUf, AliquotaIbsMun = x.AliquotaIbsMun, AliquotaCbs = x.AliquotaCbs })
+                .ToList();
+
+        /// <summary>
+        /// Upsert por ano das alíquotas de IBS/CBS do regime normal. 2026 fica no código (ano de teste, LC 214 art. 343/346).
+        /// 2027-2028: IBS UF e Municipal fixados em 0,05% (LC 214 art. 344; regras UB18-10/UB37-10 rejeitam outro valor);
+        /// a CBS (alíquota de referência do ano) tem de ser informada (&gt; 0).
+        /// </summary>
+        public async Task UpdateIbsCbsAliquotasAsync(List<TributacaoIbsCbsAliquotaDto> itens, CancellationToken ct)
+        {
+            var anos = new HashSet<int>();
+            foreach (var a in itens)
+            {
+                if (a.Ano <= 2026 || a.Ano > 2100)
+                    throw new UnprocessableEntityException($"Ano {a.Ano} inválido: 2026 (ano de teste) é fixo no sistema; cadastre a partir de 2027.");
+                Pct(a.AliquotaIbsUf, $"Alíquota IBS UF ({a.Ano})"); Pct(a.AliquotaIbsMun, $"Alíquota IBS Municipal ({a.Ano})"); Pct(a.AliquotaCbs, $"Alíquota CBS ({a.Ano})");
+                if (a.AliquotaCbs <= 0m)
+                    throw new UnprocessableEntityException($"Alíquota CBS ({a.Ano}) deve ser maior que zero (alíquota de referência do ano).");
+                if (a.Ano <= Utils.Tributacao.TributacaoDefaults.AnoFimIbsTransicao
+                    && (a.AliquotaIbsUf != Utils.Tributacao.TributacaoDefaults.IbsUfTransicao || a.AliquotaIbsMun != Utils.Tributacao.TributacaoDefaults.IbsMunTransicao))
+                    throw new UnprocessableEntityException(
+                        $"Em {a.Ano} o IBS é {Utils.Tributacao.TributacaoDefaults.IbsUfTransicao:0.00}% UF + {Utils.Tributacao.TributacaoDefaults.IbsMunTransicao:0.00}% Municipal (LC 214 art. 344).");
+                if (!anos.Add(a.Ano)) throw new UnprocessableEntityException($"Ano {a.Ano} informado em duplicidade.");
+            }
+
+            var existentes = await _repo.ListIbsCbsAliquotasForUpdateAsync(ct);
+            foreach (var a in itens)
+            {
+                var e = existentes.FirstOrDefault(x => x.Ano == a.Ano);
+                if (e == null)
+                {
+                    e = new TributacaoIbsCbsAliquota { Ano = a.Ano };
+                    _repo.Add(e);
+                }
+                e.AliquotaIbsUf = a.AliquotaIbsUf; e.AliquotaIbsMun = a.AliquotaIbsMun; e.AliquotaCbs = a.AliquotaCbs;
             }
             await _repo.SaveAsync(ct);
         }
