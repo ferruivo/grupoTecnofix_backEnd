@@ -33,6 +33,19 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
         public static AliquotasIbsCbs? ObterIbsCbs(int ano)
             => IbsCbsPorAno.TryGetValue(ano, out var a) ? a : null;
 
+        /// <summary>IBS de transição 2027-2028 (LC 214 art. 344): 0,05% UF + 0,05% Municipal. A CBS vem do cadastro do ano.</summary>
+        public const decimal IbsUfTransicao = 0.05m;
+        public const decimal IbsMunTransicao = 0.05m;
+        public const int AnoFimIbsTransicao = 2028;
+
+        /// <summary>
+        /// PIS/COFINS extintos a partir de 2027 (LC 214 art. 544; EC 132 art. 126). O leiaute da NF-e continua exigindo os
+        /// grupos PIS/COFINS (regras Q01-20/S01-20, sem exceção por ano): enviados como não tributados, CST 08
+        /// (operação sem incidência), sem valores. CONFIRMAR O CST COM O CONTADOR.
+        /// </summary>
+        public const int AnoFimPisCofins = 2027;
+        public const string CstPisCofinsExtinto = "08";
+
         /// <summary>Simples Nacional: IBS/CBS no documento a partir de 2027 (Ato Conjunto RFB/CGIBS 4, art. 1º §1º).</summary>
         public const int AnoInicioIbsCbsSimples = 2027;
 

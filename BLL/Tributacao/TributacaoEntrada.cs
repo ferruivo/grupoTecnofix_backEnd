@@ -48,7 +48,8 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             IEnumerable<ExcecaoProdutoInfo>? excecoes,
             ICollection<string> avisos,
             int anoEmissao = 2026,
-            AliquotasSimplesInfo? aliquotasSimples = null)
+            AliquotasSimplesInfo? aliquotasSimples = null,
+            TributacaoDefaults.AliquotasIbsCbs? aliquotasIbsCbsAno = null)
         {
             var r = (regimeEmpresa ?? string.Empty).Trim().ToUpperInvariant();
             RegimeTributario regime;
@@ -72,17 +73,19 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             if (regime == RegimeTributario.Simples && (aliquotaCreditoSn ?? 0m) <= 0m)
                 avisos.Add("Alíquota de crédito do Simples (EMPRESA.ALIQUOTA_REC_ICMS) não informada: CSOSN 101 sairá com crédito zero.");
 
-            var ibs = TributacaoDefaults.ObterIbsCbs(anoEmissao);
+            // Regime normal: alíquotas do ano cadastradas (TRIBUTACAO_IBSCBS_ALIQUOTA) ou o padrão do código (2026).
+            var ibs = aliquotasIbsCbsAno ?? TributacaoDefaults.ObterIbsCbs(anoEmissao);
             if (ibs is null && regime != RegimeTributario.Simples)
-                avisos.Add($"Alíquotas de IBS/CBS não definidas para o ano {anoEmissao}: IBS/CBS não calculados e a emissão no regime normal será bloqueada.");
+                avisos.Add($"Alíquotas de IBS/CBS não cadastradas para o ano {anoEmissao} (PUT /api/tributacao/ibscbs-aliquotas): IBS/CBS não calculados e a emissão no regime normal será bloqueada.");
             if (regime == RegimeTributario.Simples && anoEmissao >= TributacaoDefaults.AnoInicioIbsCbsSimples && aliquotasSimples is null)
                 avisos.Add($"Simples Nacional: alíquotas efetivas de IBS/CBS do mês não cadastradas (tributacao/simples-aliquotas); a emissão será bloqueada.");
 
             return new ParametrosTributarios
             {
                 Regime = regime,
-                AliquotaPis = real ? TributacaoDefaults.PisReal : TributacaoDefaults.PisPresumido,
-                AliquotaCofins = real ? TributacaoDefaults.CofinsReal : TributacaoDefaults.CofinsPresumido,
+                // PIS/COFINS extintos a partir de 2027: alíquota zero (grupo enviado com CST 08).
+                AliquotaPis = anoEmissao >= TributacaoDefaults.AnoFimPisCofins ? 0m : real ? TributacaoDefaults.PisReal : TributacaoDefaults.PisPresumido,
+                AliquotaCofins = anoEmissao >= TributacaoDefaults.AnoFimPisCofins ? 0m : real ? TributacaoDefaults.CofinsReal : TributacaoDefaults.CofinsPresumido,
                 PisCofinsExcluiIcmsBase = TributacaoDefaults.PisCofinsExcluiIcmsBase,
                 AliquotaCreditoSn = aliquotaCreditoSn ?? 0m,
                 AliquotaIbsUf = ibs?.IbsUf ?? 0m,
@@ -103,6 +106,8 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         public string? Uf { get; init; }
         /// <summary>Cliente com inscrição Suframa (Cliente.Suframa preenchido).</summary>
         public bool Suframa { get; init; }
+        /// <summary>Código IBGE do município do destinatário (ZFM/ALC na reforma).</summary>
+        public int? CodigoMunicipioIbge { get; init; }
         /// <summary>Cliente.IpiBc: base do ICMS inclui o IPI.</summary>
         public bool IpiBaseIcms { get; init; }
         /// <summary>Flag 'st' do legado (TRIBUTACAO_CLIENTE_ST).</summary>

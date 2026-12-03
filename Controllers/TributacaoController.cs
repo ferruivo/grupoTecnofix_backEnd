@@ -52,6 +52,19 @@ namespace GrupoTecnofix_Api.Controllers
             return NoContent();
         }
 
+        [HttpGet("ibscbs-aliquotas")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetIbsCbsAliquotas(CancellationToken ct)
+            => Ok(await _service.ListIbsCbsAliquotasAsync(ct));
+
+        [HttpPut("ibscbs-aliquotas")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutIbsCbsAliquotas([FromBody] List<TributacaoIbsCbsAliquotaDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateIbsCbsAliquotasAsync(itens, ct);
+            return NoContent();
+        }
+
         [HttpGet("simples-aliquotas")]
         [Authorize(Policy = "empresa.read")]
         public async Task<IActionResult> GetSimplesAliquotas([FromQuery] int? ano, CancellationToken ct)

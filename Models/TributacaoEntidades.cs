@@ -36,6 +36,18 @@ public partial class TributacaoDifalUf
 }
 
 /// <summary>Simples: alíquotas efetivas de IBS/CBS por mês (Scripts/SQL/20261203_tributacao_simples_aliquota.sql). NÃO scaffoldada.</summary>
+/// <summary>
+/// Alíquotas de IBS/CBS do regime normal por ano de emissão (CBS plena a partir de 2027; IBS de transição 0,05% + 0,05%
+/// em 2027-2028, LC 214 art. 344). NÃO scaffoldada. Sem cadastro do ano vale o padrão do código (só 2026).
+/// </summary>
+public partial class TributacaoIbsCbsAliquota
+{
+    public int Ano { get; set; }
+    public decimal AliquotaIbsUf { get; set; }
+    public decimal AliquotaIbsMun { get; set; }
+    public decimal AliquotaCbs { get; set; }
+}
+
 public partial class TributacaoSimplesAliquota
 {
     public int Ano { get; set; }

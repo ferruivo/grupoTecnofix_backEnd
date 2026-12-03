@@ -379,7 +379,7 @@ public class MotorTributarioTests
 
         Assert.False(p.IbsCbsDefinido);
         Assert.Equal(0m, p.AliquotaCbs);
-        Assert.Contains(avisos, a => a.Contains("não definidas para o ano 2028"));
+        Assert.Contains(avisos, a => a.Contains("não cadastradas para o ano 2028"));
     }
 
     [Fact]

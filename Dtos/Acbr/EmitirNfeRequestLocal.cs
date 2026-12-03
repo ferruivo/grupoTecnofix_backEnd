@@ -524,6 +524,21 @@ public class IbsCbsItemGrupo
     public GIbsMunItem gIBSMun { get; set; } = new();
     public decimal vIBS { get; set; }
     public GCbsItem gCBS { get; set; } = new();
+    /// <summary>Tributação regular (ind_gTribRegular = 1: ZFM 200022 / ALC 200024): o que seria devido sem o benefício.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public TribRegularItem? gTribRegular { get; set; }
+}
+
+/// <summary>NfeSefazTribRegular (UB68-UB72d).</summary>
+public class TribRegularItem
+{
+    public string CSTReg { get; set; } = string.Empty;
+    public string cClassTribReg { get; set; } = string.Empty;
+    public decimal pAliqEfetRegIBSUF { get; set; }
+    public decimal vTribRegIBSUF { get; set; }
+    public decimal pAliqEfetRegIBSMun { get; set; }
+    public decimal vTribRegIBSMun { get; set; }
+    public decimal pAliqEfetRegCBS { get; set; }
+    public decimal vTribRegCBS { get; set; }
 }
 
 public class GIbsUfItem { public decimal pIBSUF { get; set; } public decimal vIBSUF { get; set; } }
