@@ -161,6 +161,38 @@ namespace GrupoTecnofix_Api.BLL.Services
             await _repo.SaveAsync(ct);
         }
 
+        public async Task<List<TributacaoSimplesAliquotaDto>> ListSimplesAliquotasAsync(int? ano, CancellationToken ct)
+            => (await _repo.ListSimplesAliquotasAsync(ano, ct))
+                .Select(x => new TributacaoSimplesAliquotaDto { Ano = x.Ano, Mes = x.Mes, AliquotaIbs = x.AliquotaIbs, AliquotaCbs = x.AliquotaCbs })
+                .ToList();
+
+        /// <summary>Upsert por ano/mês das alíquotas efetivas do Simples (IBS/CBS), informadas pelo contador.</summary>
+        public async Task UpdateSimplesAliquotasAsync(List<TributacaoSimplesAliquotaDto> itens, CancellationToken ct)
+        {
+            var chaves = new HashSet<(int, int)>();
+            foreach (var a in itens)
+            {
+                if (a.Ano < Utils.Tributacao.TributacaoDefaults.AnoInicioIbsCbsSimples || a.Ano > 2100)
+                    throw new UnprocessableEntityException($"Ano {a.Ano} inválido: IBS/CBS do Simples no documento a partir de {Utils.Tributacao.TributacaoDefaults.AnoInicioIbsCbsSimples}.");
+                if (a.Mes < 1 || a.Mes > 12) throw new UnprocessableEntityException($"Mês {a.Mes} inválido.");
+                Pct(a.AliquotaIbs, $"Alíquota IBS ({a.Mes:00}/{a.Ano})"); Pct(a.AliquotaCbs, $"Alíquota CBS ({a.Mes:00}/{a.Ano})");
+                if (!chaves.Add((a.Ano, a.Mes))) throw new UnprocessableEntityException($"Mês {a.Mes:00}/{a.Ano} informado em duplicidade.");
+            }
+
+            var existentes = await _repo.ListSimplesAliquotasForUpdateAsync(ct);
+            foreach (var a in itens)
+            {
+                var e = existentes.FirstOrDefault(x => x.Ano == a.Ano && x.Mes == a.Mes);
+                if (e == null)
+                {
+                    e = new TributacaoSimplesAliquota { Ano = a.Ano, Mes = a.Mes };
+                    _repo.Add(e);
+                }
+                e.AliquotaIbs = a.AliquotaIbs; e.AliquotaCbs = a.AliquotaCbs;
+            }
+            await _repo.SaveAsync(ct);
+        }
+
         public async Task<TributacaoClientesStDto> GetClientesStAsync(CancellationToken ct)
         {
             var l = await _repo.ListClientesStAtivosAsync(ct);

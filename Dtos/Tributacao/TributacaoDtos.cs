@@ -51,6 +51,17 @@ namespace GrupoTecnofix_Api.Dtos.Tributacao
         public bool Ativo { get; set; } = true;
     }
 
+    /// <summary>GET/PUT /api/tributacao/simples-aliquotas: alíquotas efetivas do Simples (IBS/CBS) por mês, a partir de 2027.</summary>
+    public class TributacaoSimplesAliquotaDto
+    {
+        public int Ano { get; set; }
+        public int Mes { get; set; }
+        /// <summary>pIBSSN (%).</summary>
+        public decimal AliquotaIbs { get; set; }
+        /// <summary>pCBSSN (%).</summary>
+        public decimal AliquotaCbs { get; set; }
+    }
+
     public class ClienteStDto
     {
         public int IdCliente { get; set; }

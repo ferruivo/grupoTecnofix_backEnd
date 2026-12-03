@@ -39,10 +39,18 @@ namespace GrupoTecnofix_Api.BLL.Services
                 avisos.Add("Empresa não cadastrada: aplicado regime Normal/Lucro Presumido com parâmetros padrão.");
 
             var excecoes = await _tribRepo.ListExcecoesAtivasAsync(ct);
+            // Simples a partir de 2027: alíquotas efetivas de IBS/CBS do mês de emissão (NT 2026.005, gTribSN).
+            AliquotasSimplesInfo? aliqSimples = null;
+            if (string.Equals(empresa?.Regime?.Trim(), "S", StringComparison.OrdinalIgnoreCase)
+                && dataEmissao.Year >= Utils.Tributacao.TributacaoDefaults.AnoInicioIbsCbsSimples)
+            {
+                var a = await _tribRepo.GetSimplesAliquotaAsync(dataEmissao.Year, dataEmissao.Month, ct);
+                if (a != null) aliqSimples = new AliquotasSimplesInfo(a.AliquotaIbs, a.AliquotaCbs);
+            }
             var parametros = ParametrosTributarios.Resolver(
                 empresa?.Regime, empresa?.AliquotaRecIcms,
                 excecoes.Select(x => new ExcecaoProdutoInfo(x.CodigoProduto, x.CstPis, x.CstCofins)),
-                avisos, dataEmissao.Year);
+                avisos, dataEmissao.Year, aliqSimples);
 
             var produtos = (await _tribRepo.GetProdutosAsync(dto.Itens.Select(i => i.IdProduto), ct))
                 .ToDictionary(p => p.IdProduto);

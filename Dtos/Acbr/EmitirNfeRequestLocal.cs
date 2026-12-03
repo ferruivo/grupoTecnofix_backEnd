@@ -104,6 +104,9 @@ public class Det
     public Imposto imposto { get; set; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? infAdProd { get; set; }
+    /// <summary>Valor total do item (regra VB01-10); a soma dos itens é o vNFTot. Enviado quando há IBS/CBS.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? vItem { get; set; }
 }
 
 public class Prod
@@ -132,6 +135,8 @@ public class Prod
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? cBenef { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xPed { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? nItemPed { get; set; }
+    /// <summary>Simples Nacional (NT 2026.005): atividade do item — 01 revenda/industrializada; 90 não tributável.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? cAtivSN { get; set; }
 }
 
 // ---- Impostos do item. Nomes = schemas NfeSefaz* do swagger da ACBr API. Exatamente UM grupo de ICMS/PIS/COFINS
@@ -445,8 +450,21 @@ public class IbsCbsItem
 {
     [JsonPropertyName("CST")] public string? CST { get; set; }
     public string? cClassTrib { get; set; }
-    public IbsCbsItemGrupo gIBSCBS { get; set; } = new();
+    /// <summary>Valores do regime regular. Omitido quando o CST não admite (400/410: ind_gIBSCBS = 0) e no Simples.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IbsCbsItemGrupo? gIBSCBS { get; set; }
+    /// <summary>Simples Nacional sem regime regular (NT 2026.005): alíquotas efetivas do Simples.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public TribSnItem? gTribSN { get; set; }
 }
+
+public class TribSnItem
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public GIbsSn? gIBSSN { get; set; }
+    public GCbsSn gCBSSN { get; set; } = new();
+}
+
+public class GIbsSn { public decimal pIBSSN { get; set; } public decimal vIBSSN { get; set; } }
+public class GCbsSn { public decimal pCBSSN { get; set; } public decimal vCBSSN { get; set; } }
+public class TribSnTot { public decimal vIBSSN { get; set; } public decimal vCBSSN { get; set; } }
 
 public class IbsCbsItemGrupo
 {
@@ -464,8 +482,9 @@ public class GCbsItem { public decimal pCBS { get; set; } public decimal vCBS { 
 public class IbsCbsTot
 {
     public decimal vBCIBSCBS { get; set; }
-    public GIbsTot gIBS { get; set; } = new();
-    public GCbsTot gCBS { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public GIbsTot? gIBS { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public GCbsTot? gCBS { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public TribSnTot? gTribSN { get; set; }
 }
 
 public class GIbsTot

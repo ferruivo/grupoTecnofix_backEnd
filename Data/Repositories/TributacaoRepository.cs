@@ -29,6 +29,19 @@ namespace GrupoTecnofix_Api.Data.Repositories
         public Task<List<TributacaoDifalUf>> ListDifalUfForUpdateAsync(CancellationToken ct) =>
             _db.TributacaoDifalUfs.ToListAsync(ct);
 
+        public Task<TributacaoSimplesAliquota?> GetSimplesAliquotaAsync(int ano, int mes, CancellationToken ct) =>
+            _db.TributacaoSimplesAliquotas.AsNoTracking().FirstOrDefaultAsync(x => x.Ano == ano && x.Mes == mes, ct);
+
+        public Task<List<TributacaoSimplesAliquota>> ListSimplesAliquotasAsync(int? ano, CancellationToken ct)
+        {
+            var q = _db.TributacaoSimplesAliquotas.AsNoTracking();
+            if (ano.HasValue) q = q.Where(x => x.Ano == ano.Value);
+            return q.OrderBy(x => x.Ano).ThenBy(x => x.Mes).ToListAsync(ct);
+        }
+
+        public Task<List<TributacaoSimplesAliquota>> ListSimplesAliquotasForUpdateAsync(CancellationToken ct) =>
+            _db.TributacaoSimplesAliquotas.ToListAsync(ct);
+
         public Task<List<TributacaoExcecaoProduto>> ListExcecoesAtivasAsync(CancellationToken ct) =>
             _db.TributacaoExcecoesProduto.AsNoTracking().Where(x => x.Ativo).OrderBy(x => x.CodigoProduto).ToListAsync(ct);
 

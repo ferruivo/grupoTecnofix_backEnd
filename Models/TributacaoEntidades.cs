@@ -35,6 +35,15 @@ public partial class TributacaoDifalUf
     public bool Ativo { get; set; } = true;
 }
 
+/// <summary>Simples: alíquotas efetivas de IBS/CBS por mês (Scripts/SQL/20261203_tributacao_simples_aliquota.sql). NÃO scaffoldada.</summary>
+public partial class TributacaoSimplesAliquota
+{
+    public int Ano { get; set; }
+    public int Mes { get; set; }
+    public decimal AliquotaIbs { get; set; }
+    public decimal AliquotaCbs { get; set; }
+}
+
 /// <summary>Clientes sujeitos a ICMS-ST (flag 'st' do legado). NÃO scaffoldada.</summary>
 public partial class TributacaoClienteSt
 {
