@@ -62,15 +62,13 @@ public class ReformaNfeTests
     }
 
     [Fact]
-    public void NF_2027_com_ST_180_continua_bloqueada_com_a_mesma_mensagem()
+    public void NF_2027_com_ST_180_passa_com_a_ST_no_vNF()
     {
+        // Etapa 2: o vST passa a compor o vNF transmitido (1000 + 180) e o vNFTot soma IBS/CBS (+10) = ValorNota.
         var n = Nota(D2027, st: 180m);
         Assert.Equal(1190.00m, n.ValorNota);
-        var ex = Assert.Throws<BadRequestException>(() =>
-            NotaFiscalService.ValidarTotalTransmitido(n, NotaFiscalService.CalcularVNfTransmitida(n, 0m)));
-        Assert.Contains("ST/II/IBS-CBS no total ainda não suportada", ex.Message);
-        Assert.Contains("1.010,00", ex.Message);
-        Assert.Contains("1.190,00", ex.Message);
+        Assert.Equal(1180.00m, NotaFiscalService.CalcularVNfTransmitida(n, 0m));
+        NotaFiscalService.ValidarTotalTransmitido(n, NotaFiscalService.CalcularVNfTransmitida(n, 0m));
     }
 
     [Fact]

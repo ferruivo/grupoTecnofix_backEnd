@@ -135,6 +135,8 @@ public class Imposto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IPI? IPI { get; set; }
     public PIS PIS { get; set; } = new();
     public COFINS COFINS { get; set; } = new();
+    /// <summary>DIFAL: venda interestadual a consumidor final não contribuinte (EC 87/2015).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMSUFDest? ICMSUFDest { get; set; }
     // Reforma tributaria (item): so enviado quando ha IBS/CBS a informar (>= 2027-01-01 e valor > 0).
     [JsonPropertyName("IBSCBS")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -166,6 +168,7 @@ public class IPINT
 public class ICMS
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS00? ICMS00 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS10? ICMS10 { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS40? ICMS40 { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMS90? ICMS90 { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ICMSSN101? ICMSSN101 { get; set; }
@@ -182,6 +185,36 @@ public class ICMS00
     public decimal vBC { get; set; }
     public decimal pICMS { get; set; }
     public decimal vICMS { get; set; }
+}
+
+/// <summary>CST 10 - tributada com cobrança do ICMS por substituição tributária (contribuinte substituto).</summary>
+public class ICMS10
+{
+    public int orig { get; set; }
+    public string CST { get; set; } = "10";
+    public int modBC { get; set; } = 3;
+    public decimal vBC { get; set; }
+    public decimal pICMS { get; set; }
+    public decimal vICMS { get; set; }
+    public int modBCST { get; set; } = 4; // 4 = margem de valor agregado (MVA)
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? pMVAST { get; set; }
+    public decimal vBCST { get; set; }
+    public decimal pICMSST { get; set; }
+    public decimal vICMSST { get; set; }
+}
+
+/// <summary>ICMS da UF de destino (DIFAL). Partilha 100% para o destino desde 2019; vICMSUFRemet = 0.</summary>
+public class ICMSUFDest
+{
+    public decimal vBCUFDest { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vBCFCPUFDest { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? pFCPUFDest { get; set; }
+    public decimal pICMSUFDest { get; set; }
+    public decimal pICMSInter { get; set; }
+    public decimal pICMSInterPart { get; set; } = 100m;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vFCPUFDest { get; set; }
+    public decimal vICMSUFDest { get; set; }
+    public decimal vICMSUFRemet { get; set; }
 }
 
 /// <summary>CST 40 (isenta), 41 (não tributada), 50 (suspensão); desoneração SUFRAMA quando informada.</summary>
@@ -307,6 +340,10 @@ public class ICMSTot
     public decimal vBC { get; set; }
     public decimal vICMS { get; set; }
     public decimal vICMSDeson { get; set; }
+    // DIFAL (totais): enviados só quando há ICMSUFDest nos itens.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vFCPUFDest { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vICMSUFDest { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vICMSUFRemet { get; set; }
     public decimal vFCP { get; set; }
     public decimal vBCST { get; set; }
     public decimal vST { get; set; }

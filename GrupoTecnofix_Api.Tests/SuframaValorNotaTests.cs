@@ -79,12 +79,12 @@ public class SuframaValorNotaTests
     }
 
     [Fact]
-    public void ValidarTotalTransmitido_nota_com_ST_lanca_BadRequest_antes_da_SEFAZ()
+    public void ValidarTotalTransmitido_valor_da_nota_divergente_lanca_BadRequest_antes_da_SEFAZ()
     {
-        var n = NotaTotais(1100m); // ValorNota inclui 100 de ST que o vNF transmitido nao inclui
+        var n = NotaTotais(1100m); // ValorNota com 100 a mais (ex.: II) que o vNF transmitido nao inclui
         var ex = Assert.Throws<BadRequestException>(() =>
             NotaFiscalService.ValidarTotalTransmitido(n, NotaFiscalService.CalcularVNfTransmitida(n, 0m)));
-        Assert.Contains("ST/II/IBS-CBS", ex.Message);
+        Assert.Contains("difere do que será transmitido", ex.Message);
         Assert.Contains("1.000,00", ex.Message);
         Assert.Contains("1.100,00", ex.Message);
     }

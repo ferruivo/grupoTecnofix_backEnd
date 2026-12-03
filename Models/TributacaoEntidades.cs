@@ -25,6 +25,16 @@ public partial class TributacaoMva
     public bool Ativo { get; set; } = true;
 }
 
+/// <summary>DIFAL por UF de destino (Scripts/SQL/20261203_tributacao_difal_uf.sql). NÃO scaffoldada.</summary>
+public partial class TributacaoDifalUf
+{
+    public string Uf { get; set; } = null!;
+    public decimal AliquotaInterna { get; set; }
+    public decimal AliquotaFcp { get; set; }
+    public bool BaseDupla { get; set; }
+    public bool Ativo { get; set; } = true;
+}
+
 /// <summary>Clientes sujeitos a ICMS-ST (flag 'st' do legado). NÃO scaffoldada.</summary>
 public partial class TributacaoClienteSt
 {

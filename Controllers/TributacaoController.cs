@@ -39,6 +39,19 @@ namespace GrupoTecnofix_Api.Controllers
             return NoContent();
         }
 
+        [HttpGet("difal-uf")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetDifalUf(CancellationToken ct)
+            => Ok(await _service.ListDifalUfAsync(ct));
+
+        [HttpPut("difal-uf")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutDifalUf([FromBody] List<TributacaoDifalUfDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateDifalUfAsync(itens, ct);
+            return NoContent();
+        }
+
         [HttpGet("st-clientes")]
         [Authorize(Policy = "empresa.read")]
         public async Task<IActionResult> GetClientesSt(CancellationToken ct)

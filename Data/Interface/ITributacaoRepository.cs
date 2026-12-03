@@ -11,11 +11,13 @@ namespace GrupoTecnofix_Api.Data.Interface
         Task<List<TributacaoMva>> ListMvaAtivasAsync(string? uf, CancellationToken ct);
         Task<List<ProdutoTributacaoInfo>> GetProdutosAsync(IEnumerable<int> ids, CancellationToken ct);
         Task<DestinatarioTributacaoInfo?> GetDestinatarioAsync(string? tipo, int? id, CancellationToken ct);
+        Task<List<TributacaoDifalUf>> ListDifalUfAtivasAsync(string? uf, CancellationToken ct);
 
         // Escrita (entidades rastreadas)
         Task<List<TributacaoExcecaoProduto>> ListExcecoesForUpdateAsync(CancellationToken ct);
         Task<List<TributacaoMva>> ListMvaForUpdateAsync(CancellationToken ct);
         Task<List<TributacaoClienteSt>> ListClientesStForUpdateAsync(CancellationToken ct);
+        Task<List<TributacaoDifalUf>> ListDifalUfForUpdateAsync(CancellationToken ct);
         Task<List<ClienteStInfo>> ListClientesStAtivosAsync(CancellationToken ct);
         void Add<T>(T entity) where T : class;
         Task SaveAsync(CancellationToken ct);

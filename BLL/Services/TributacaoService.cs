@@ -123,6 +123,44 @@ namespace GrupoTecnofix_Api.BLL.Services
             await _repo.SaveAsync(ct);
         }
 
+        public async Task<List<TributacaoDifalUfDto>> ListDifalUfAsync(CancellationToken ct)
+        {
+            var l = await _repo.ListDifalUfAtivasAsync(null, ct);
+            return l.Select(x => new TributacaoDifalUfDto
+            {
+                Uf = x.Uf, AliquotaInterna = x.AliquotaInterna, AliquotaFcp = x.AliquotaFcp, BaseDupla = x.BaseDupla, Ativo = x.Ativo
+            }).ToList();
+        }
+
+        /// <summary>Upsert por UF (mesmo padrão da MVA). UF ausente da lista não é alterada; use Ativo=false para desativar.</summary>
+        public async Task UpdateDifalUfAsync(List<TributacaoDifalUfDto> itens, CancellationToken ct)
+        {
+            var ufs = new HashSet<string>();
+            foreach (var d in itens)
+            {
+                var uf = (d.Uf ?? string.Empty).Trim().ToUpperInvariant();
+                if (uf.Length != 2 || !uf.All(char.IsLetter)) throw new UnprocessableEntityException($"UF do DIFAL inválida: '{d.Uf}'.");
+                if (!ufs.Add(uf)) throw new UnprocessableEntityException($"DIFAL duplicado para a UF {uf}.");
+                Pct(d.AliquotaInterna, $"Alíquota interna ({uf})"); Pct(d.AliquotaFcp, $"FCP ({uf})");
+                if (d.AliquotaInterna <= 0m) throw new UnprocessableEntityException($"Alíquota interna da UF {uf} deve ser maior que zero.");
+                if (d.AliquotaInterna + d.AliquotaFcp >= 100m) throw new UnprocessableEntityException($"Alíquota interna + FCP da UF {uf} deve ser menor que 100.");
+                d.Uf = uf;
+            }
+
+            var existentes = await _repo.ListDifalUfForUpdateAsync(ct);
+            foreach (var d in itens)
+            {
+                var e = existentes.FirstOrDefault(x => x.Uf == d.Uf);
+                if (e == null)
+                {
+                    e = new TributacaoDifalUf { Uf = d.Uf };
+                    _repo.Add(e);
+                }
+                e.AliquotaInterna = d.AliquotaInterna; e.AliquotaFcp = d.AliquotaFcp; e.BaseDupla = d.BaseDupla; e.Ativo = d.Ativo;
+            }
+            await _repo.SaveAsync(ct);
+        }
+
         public async Task<TributacaoClientesStDto> GetClientesStAsync(CancellationToken ct)
         {
             var l = await _repo.ListClientesStAtivosAsync(ct);
