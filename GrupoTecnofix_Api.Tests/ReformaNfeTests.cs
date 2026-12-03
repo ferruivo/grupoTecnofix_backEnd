@@ -62,15 +62,13 @@ public class ReformaNfeTests
     }
 
     [Fact]
-    public void NF_2027_com_ST_180_continua_bloqueada_com_a_mesma_mensagem()
+    public void NF_2027_com_ST_180_passa_com_a_ST_no_vNF()
     {
+        // Etapa 2: o vST passa a compor o vNF transmitido (1000 + 180) e o vNFTot soma IBS/CBS (+10) = ValorNota.
         var n = Nota(D2027, st: 180m);
         Assert.Equal(1190.00m, n.ValorNota);
-        var ex = Assert.Throws<BadRequestException>(() =>
-            NotaFiscalService.ValidarTotalTransmitido(n, NotaFiscalService.CalcularVNfTransmitida(n, 0m)));
-        Assert.Contains("ST/II/IBS-CBS no total ainda não suportada", ex.Message);
-        Assert.Contains("1.010,00", ex.Message);
-        Assert.Contains("1.190,00", ex.Message);
+        Assert.Equal(1180.00m, NotaFiscalService.CalcularVNfTransmitida(n, 0m));
+        NotaFiscalService.ValidarTotalTransmitido(n, NotaFiscalService.CalcularVNfTransmitida(n, 0m));
     }
 
     [Fact]
@@ -154,71 +152,71 @@ public class ReformaNfeTests
         Assert.Null(IbsCbsNfeMapper.MapearItem(null));
     }
 
-    [Fact]
-    public void MapearTotais_usa_os_totais_da_nota()
-    {
-        var t = IbsCbsNfeMapper.MapearTotais(Nota(D2027));
-        Assert.Equal(1000m, t.vBCIBSCBS);
-        Assert.Equal(0.5m, t.gIBS.gIBSUF.vIBSUF);
-        Assert.Equal(0.5m, t.gIBS.gIBSMun.vIBSMun);
-        Assert.Equal(1.0m, t.gIBS.vIBS);
-        Assert.Equal(9m, t.gCBS.vCBS);
-        Assert.Equal(0m, t.gIBS.vCredPres);
-    }
-
-    [Fact]
-    public void Serializacao_usa_nomes_do_swagger_mesmo_com_politica_web_e_omite_nulos()
+    private static List<Det> DetsReforma()
     {
         var det = new Det();
         det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(TributosItem());
-        var total = new Total { vNFTot = 1010m, IBSCBSTot = IbsCbsNfeMapper.MapearTotais(Nota(D2027)) };
-        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        return new List<Det> { det };
+    }
 
-        var jItem = JsonSerializer.Serialize(det.imposto, web);
-        Assert.Contains("\"IBSCBS\":{\"CST\":\"000\",\"cClassTrib\":\"000001\",\"gIBSCBS\":{\"vBC\":1000,\"gIBSUF\":{\"pIBSUF\":0.05,\"vIBSUF\":0.5},\"gIBSMun\":{\"pIBSMun\":0.05,\"vIBSMun\":0.5},\"vIBS\":1.0,\"gCBS\":{\"pCBS\":0.9,\"vCBS\":9}}}", jItem);
+    [Fact]
+    public void MapearTotais_soma_os_itens_enviados()
+    {
+        var t = IbsCbsNfeMapper.MapearTotais(DetsReforma())!;
+        Assert.Equal(1000m, t.vBCIBSCBS);
+        Assert.Equal(0.5m, t.gIBS!.gIBSUF.vIBSUF);
+        Assert.Equal(0.5m, t.gIBS.gIBSMun.vIBSMun);
+        Assert.Equal(1.0m, t.gIBS.vIBS);
+        Assert.Equal(9m, t.gCBS!.vCBS);
+        Assert.Null(t.gTribSN);
+        Assert.Null(IbsCbsNfeMapper.MapearTotais(new List<Det> { new() }));
+    }
 
-        var jTot = JsonSerializer.Serialize(total, web);
-        Assert.Contains("\"IBSCBSTot\":{\"vBCIBSCBS\":1000,\"gIBS\":{\"gIBSUF\":{\"vDif\":0,\"vDevTrib\":0,\"vIBSUF\":0.5},\"gIBSMun\":{\"vDif\":0,\"vDevTrib\":0,\"vIBSMun\":0.5},\"vIBS\":1.0,\"vCredPres\":0,\"vCredPresCondSus\":0},\"gCBS\":{\"vDif\":0,\"vDevTrib\":0,\"vCBS\":9,\"vCredPres\":0,\"vCredPresCondSus\":0}}", jTot);
+    [Fact]
+    public void Serializacao_usa_nomes_do_swagger_e_omite_nulos()
+    {
+        var dets = DetsReforma();
+        var total = new Total { vNFTot = 1010m, IBSCBSTot = IbsCbsNfeMapper.MapearTotais(dets) };
+        var jItem = JsonSerializer.Serialize(dets[0].imposto, NotaFiscalService.JsonEnvioAcbr);
+        Assert.Contains("\"IBSCBS\":{\"CST\":\"000\",\"cClassTrib\":\"000001\",\"gIBSCBS\":{\"vBC\":1000", jItem);
+        Assert.DoesNotContain("gTribSN", jItem);
+        var jTot = JsonSerializer.Serialize(total, NotaFiscalService.JsonEnvioAcbr);
         Assert.Contains("\"vNFTot\":1010", jTot);
+        Assert.DoesNotContain("gTribSN", jTot);
 
-        // sem reforma: nada novo no JSON
-        var semReforma = JsonSerializer.Serialize(new Total(), web) + JsonSerializer.Serialize(new Imposto(), web);
+        var semReforma = JsonSerializer.Serialize(new Total(), NotaFiscalService.JsonEnvioAcbr)
+                         + JsonSerializer.Serialize(new Imposto(), NotaFiscalService.JsonEnvioAcbr);
         Assert.DoesNotContain("vNFTot", semReforma);
         Assert.DoesNotContain("IBSCBS", semReforma);
-        Assert.DoesNotContain("ibscbs", semReforma, StringComparison.OrdinalIgnoreCase);
     }
 
-    // ---- Fix round 1: Simples, SUFRAMA/ZFM e data efetivamente transmitida ----
+    // ---- Etapa 4: bloqueios da reforma a partir de 2027 (pela data transmitida) ----
 
-    [Theory]
-    [InlineData("SIMPLES")]
-    [InlineData("simples")]
-    public void Simples_com_reforma_maior_que_zero_bloqueia(string regime)
+    private static List<NotaFiscalItem> Itens(params string[] tipos)
+        => new() { new NotaFiscalItem { NotaFiscalItemTributos = tipos.Select(t => new NotaFiscalItemTributo { TipoTributo = t }).ToList() } };
+
+    [Fact]
+    public void Antes_de_2027_nao_bloqueia()
     {
-        var ex = Assert.Throws<BadRequestException>(() => NotaFiscalService.ValidarReformaSuportada(regime, false, 0m, 10m));
-        Assert.Contains("Simples Nacional sob a reforma ainda não suportado", ex.Message);
+        NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", new DateOnly(2026, 12, 31), Itens("ICMS"));
+        NotaFiscalService.ValidarReformaSuportada("SIMPLES", new DateOnly(2026, 12, 31), Itens("ICMS"));
     }
 
     [Fact]
-    public void Simples_com_reforma_zero_segue_comportamento_atual()
-        => NotaFiscalService.ValidarReformaSuportada("SIMPLES", false, 0m, 0m);
-
-    [Theory]
-    [InlineData(true, 0)]
-    [InlineData(false, 70)]
-    public void Suframa_com_reforma_maior_que_zero_bloqueia(bool suframa, int deson)
+    public void Regime_normal_em_2027_exige_IBS_CBS_do_ano()
     {
-        var ex = Assert.Throws<BadRequestException>(() => NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", suframa, deson, 10m));
-        Assert.Contains("SUFRAMA/ZFM", ex.Message);
-        Assert.Contains("gALCZFMCBS", ex.Message);
+        // Etapa 6: o regime normal em 2027 é emitido quando a CBS plena do ano foi calculada (antes bloqueava sempre).
+        var ex = Assert.Throws<BadRequestException>(() => NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", D2027, Itens("ICMS", "PIS")));
+        Assert.Contains("ibscbs-aliquotas", ex.Message);
+        NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", D2027, Itens("ICMS", "PIS", "COFINS", "IBS_UF", "IBS_MUN", "CBS"));
     }
 
     [Fact]
-    public void Suframa_sem_reforma_e_regime_normal_com_reforma_passam()
+    public void Simples_em_2027_exige_aliquotas_do_mes()
     {
-        NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", true, 70m, 0m);
-        NotaFiscalService.ValidarReformaSuportada("PRESUMIDO", false, 0m, 10m);
-        NotaFiscalService.ValidarReformaSuportada(null, false, 0m, 10m);
+        var ex = Assert.Throws<BadRequestException>(() => NotaFiscalService.ValidarReformaSuportada("SIMPLES", D2027, Itens("ICMS")));
+        Assert.Contains("simples-aliquotas", ex.Message);
+        NotaFiscalService.ValidarReformaSuportada("SIMPLES", D2027, Itens("ICMS", "IBS_SN", "CBS_SN"));
     }
 
     [Fact]

@@ -11,6 +11,15 @@ namespace GrupoTecnofix_Api.Data.Repositories
     {
         private readonly AppDbContext _db;
 
+        public Task<List<ProdutoImportacaoInfo>> ListProdutosPorCodigosAsync(IEnumerable<string> codigosSomenteAlfanumericos, CancellationToken ct = default)
+        {
+            var lista = codigosSomenteAlfanumericos.Distinct().ToList();
+            return _db.Set<Produto>().AsNoTracking()
+                .Where(p => lista.Contains(p.Codigo.Replace(".", "").Replace("-", "").Replace(" ", "")))
+                .Select(p => new ProdutoImportacaoInfo(p.IdProduto, p.Codigo, p.Descricao, p.Ncm, p.Unidade))
+                .ToListAsync(ct);
+        }
+
         public NotaFiscalRepository(AppDbContext db)
         {
             _db = db;
@@ -52,6 +61,17 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 query = query.Where(n => n.Status.ToUpper() == st);
             }
 
+            if (queryDto.IdDestinatario.HasValue)
+            {
+                var idDest = queryDto.IdDestinatario.Value;
+                var fornecedor = string.Equals(queryDto.TipoDestinatario?.Trim(), "F", StringComparison.OrdinalIgnoreCase);
+                query = query.Where(n => n.IdDestinatario == idDest
+                    && (fornecedor ? n.TipoDestinatario == "F" : (n.TipoDestinatario == null || n.TipoDestinatario != "F")));
+            }
+
+            if (queryDto.SomenteComChave == true)
+                query = query.Where(n => n.ChaveAcesso != null && n.ChaveAcesso != "");
+
             if (dataInicio.HasValue)
             {
                 var dataIni = DateOnly.FromDateTime(dataInicio.Value.Date);
@@ -74,17 +94,20 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 {
                     IdNotaFiscal = n.IdNotaFiscal,
                     NumeroNota = n.NumeroNota,
+                    Serie = n.Serie,
                     DataEmissao = n.DataEmissao,
                     TipoMovimento = n.TipoMovimento,
                     TipoOperacao = n.TipoOperacao,
                     Status = n.Status,
                     ValorNota = n.ValorNota,
                     IdDestinatario = n.IdDestinatario,
-                    Destinatario = _db.Clientes
-                        .Where(c => c.IdCliente == n.IdDestinatario)
-                        .Select(c => c.Fantasia)
-                        .FirstOrDefault() ?? string.Empty,
-                    IdNfe = n.IdNfe
+                    // Fornecedor (TipoDestinatario 'F') vem da tabela de fornecedores; antes saía sempre de clientes.
+                    Destinatario = (n.TipoDestinatario == "F"
+                        ? _db.Fornecedores.Where(f => f.IdFornecedor == n.IdDestinatario).Select(f => f.Fantasia ?? f.Razaosocial).FirstOrDefault()
+                        : _db.Clientes.Where(c => c.IdCliente == n.IdDestinatario).Select(c => c.Fantasia).FirstOrDefault()) ?? string.Empty,
+                    IdNfe = n.IdNfe,
+                    TipoDestinatario = n.TipoDestinatario,
+                    ChaveAcesso = n.ChaveAcesso
                 })
                 .ToListAsync(ct);
 
@@ -104,6 +127,10 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .Include(x => x.NotaFiscalItems)
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
+                .Include(x => x.NotaFiscalReferencias)
+                .Include(x => x.ComercioExterior)
+                .Include(x => x.NotaFiscalItems)
+                    .ThenInclude(x => x.Importacao)
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 
@@ -114,6 +141,10 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .Include(x => x.NotaFiscalItems)
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
+                .Include(x => x.NotaFiscalReferencias)
+                .Include(x => x.ComercioExterior)
+                .Include(x => x.NotaFiscalItems)
+                    .ThenInclude(x => x.Importacao)
                 .FirstOrDefaultAsync(x =>
                     x.NumeroNota == numeroNota &&
                     x.Serie == serie &&
@@ -283,6 +314,10 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .Include(x => x.NotaFiscalItems)
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
+                .Include(x => x.NotaFiscalReferencias)
+                .Include(x => x.ComercioExterior)
+                .Include(x => x.NotaFiscalItems)
+                    .ThenInclude(x => x.Importacao)
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 

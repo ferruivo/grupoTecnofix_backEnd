@@ -91,7 +91,9 @@ namespace GrupoTecnofix_Api.BLL.Financeiro
             var pag = new DetPag();
             // DESVIO DELIBERADO do legado: finNFe 3/4 (ajuste/devolucao) tambem vai com tPag 90, qualquer que seja o CFOP
             // (a SEFAZ exige tPag 90 nesses casos); o legado so olhava a lista de CFOPs.
-            if (CfopsSemPagamento.Contains(cfop) || e.FinNFe is 3 or 4)
+            // Entrada (CFOP 1xxx/2xxx/3xxx, ex.: importação 3102): sem pagamento (o legado enviava tPag 99 com vPag 0).
+            var entrada = cfop.Length == 4 && cfop[0] is '1' or '2' or '3';
+            if (CfopsSemPagamento.Contains(cfop) || e.FinNFe is 3 or 4 || entrada)
             {
                 pag.tPag = TPagSemPagamento; // sem pagamento: vPag 0, sem xPag e sem indPag
                 pag.vPag = null; // swagger ACBr: vPag pode ser omitido quando tPag = 90

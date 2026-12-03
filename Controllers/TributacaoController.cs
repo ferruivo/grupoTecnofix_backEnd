@@ -39,6 +39,45 @@ namespace GrupoTecnofix_Api.Controllers
             return NoContent();
         }
 
+        [HttpGet("difal-uf")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetDifalUf(CancellationToken ct)
+            => Ok(await _service.ListDifalUfAsync(ct));
+
+        [HttpPut("difal-uf")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutDifalUf([FromBody] List<TributacaoDifalUfDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateDifalUfAsync(itens, ct);
+            return NoContent();
+        }
+
+        [HttpGet("ibscbs-aliquotas")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetIbsCbsAliquotas(CancellationToken ct)
+            => Ok(await _service.ListIbsCbsAliquotasAsync(ct));
+
+        [HttpPut("ibscbs-aliquotas")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutIbsCbsAliquotas([FromBody] List<TributacaoIbsCbsAliquotaDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateIbsCbsAliquotasAsync(itens, ct);
+            return NoContent();
+        }
+
+        [HttpGet("simples-aliquotas")]
+        [Authorize(Policy = "empresa.read")]
+        public async Task<IActionResult> GetSimplesAliquotas([FromQuery] int? ano, CancellationToken ct)
+            => Ok(await _service.ListSimplesAliquotasAsync(ano, ct));
+
+        [HttpPut("simples-aliquotas")]
+        [Authorize(Policy = "empresa.update")]
+        public async Task<IActionResult> PutSimplesAliquotas([FromBody] List<TributacaoSimplesAliquotaDto> itens, CancellationToken ct)
+        {
+            await _service.UpdateSimplesAliquotasAsync(itens, ct);
+            return NoContent();
+        }
+
         [HttpGet("st-clientes")]
         [Authorize(Policy = "empresa.read")]
         public async Task<IActionResult> GetClientesSt(CancellationToken ct)
