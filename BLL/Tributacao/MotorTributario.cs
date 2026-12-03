@@ -89,13 +89,17 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             if (simples)
                 res.Avisos.Add(SimplesNote);
             if (res.Itens.Any(i => i.ValorDesoneracaoIcms > 0))
-                res.Avisos.Add("Suframa: vICMSDeson informado nas observações do tributo ICMS (sem coluna no modelo); vNF não deduz a desoneração (como o legado) - confirmar com indDeduzDeson.");
+                res.Avisos.Add("Suframa: vICMSDeson informado nas observações do tributo ICMS (sem coluna no modelo); o vNF deduz a desoneração (produtos x 0,93 no caso comum).");
 
-            res.ValorNota = ReformaTributaria.CalcularValorTotalNota(
-                e.DataEmissao,
-                res.ValorProdutos, res.ValorDesconto, res.ValorFrete, res.ValorSeguro, res.ValorDespesasAcessorias,
-                res.ValorIpi, res.ValorIcmsSt, 0m,
-                res.ValorCbs, res.ValorIbsUf, res.ValorIbsMunicipio, res.ValorIs);
+            res.Suframa = e.Destinatario.Suframa;
+            res.ValorDesoneracaoIcms = R2(res.Itens.Sum(i => i.ValorDesoneracaoIcms));
+            res.ValorNota = ReformaTributaria.DeduzirDesoneracaoIcms(
+                ReformaTributaria.CalcularValorTotalNota(
+                    e.DataEmissao,
+                    res.ValorProdutos, res.ValorDesconto, res.ValorFrete, res.ValorSeguro, res.ValorDespesasAcessorias,
+                    res.ValorIpi, res.ValorIcmsSt, 0m,
+                    res.ValorCbs, res.ValorIbsUf, res.ValorIbsMunicipio, res.ValorIs),
+                res.ValorDesoneracaoIcms);
 
             return res;
         }

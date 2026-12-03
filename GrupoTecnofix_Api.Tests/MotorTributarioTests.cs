@@ -211,7 +211,10 @@ public class MotorTributarioTests
         Assert.Equal("55", T(r, "IPI").Cst);
         Assert.Equal("09", T(r, "PIS").Cst);
         Assert.Equal(0m, T(r, "PIS").Valor);
-        Assert.Equal(352.00m, r.ValorNota);
+        // vNF deduz a desoneracao (opcao A): 352,00 - 24,64.
+        Assert.Equal(24.64m, r.ValorDesoneracaoIcms);
+        Assert.Equal(327.36m, r.ValorNota);
+        Assert.DoesNotContain(r.Avisos, a => a.Contains("não deduz"));
     }
 
     [Fact]

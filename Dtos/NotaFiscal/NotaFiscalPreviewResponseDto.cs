@@ -29,6 +29,12 @@
 
         public decimal ValorNota { get; set; }
 
+        // Soma do vICMSDeson (SUFRAMA). Ja deduzido em ValorNota (vNF = total - vICMSDeson).
+        public decimal ValorDesoneracaoIcms { get; set; }
+
+        // Destinatario SUFRAMA (mesmo flag do motor: Cliente.Suframa preenchido).
+        public bool Suframa { get; set; }
+
         // Informa se IBS/CBS/IS foram somados em ValorNota (false em 2026).
         public bool IbsCbsCompoeTotal { get; set; }
 
