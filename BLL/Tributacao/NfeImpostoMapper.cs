@@ -36,10 +36,13 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
 
             var imposto = new Imposto
             {
-                ICMS = simples ? MapearIcmsSimples(pre, icms, Tipo(lista, "ICMS_CRED_SN"), orig) : MapearIcmsNormal(pre, icms, orig),
+                ICMS = simples
+                    ? MapearIcmsSimples(pre, icms, Tipo(lista, "ICMS_CRED_SN"), orig)
+                    : MapearIcmsNormal(pre, icms, Tipo(lista, "ICMS_ST"), orig),
                 IPI = MapearIpi(pre, Tipo(lista, "IPI")),
                 PIS = MapearPis(pre, Tipo(lista, "PIS"), simples),
-                COFINS = MapearCofins(pre, Tipo(lista, "COFINS"), simples)
+                COFINS = MapearCofins(pre, Tipo(lista, "COFINS"), simples),
+                ICMSUFDest = MapearDifal(pre, Tipo(lista, "ICMS_DIFAL"))
             };
 
             var cBenef = string.IsNullOrWhiteSpace(icms.CodigoBeneficioFiscal) ? null : icms.CodigoBeneficioFiscal.Trim();
@@ -48,11 +51,25 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
 
         // ---------------------------------------------------------------- ICMS
 
-        private static ICMS MapearIcmsNormal(string pre, NotaFiscalItemTributo t, int orig)
+        private static ICMS MapearIcmsNormal(string pre, NotaFiscalItemTributo t, NotaFiscalItemTributo? st, int orig)
         {
             var cst = Codigo(t.Cst);
+            if (st != null && cst != "10")
+                throw new BadRequestException(pre + $"ICMS-ST calculado com CST de ICMS {cst}: o CST deve ser 10.");
             switch (cst)
             {
+                case "10":
+                    if (st is null)
+                        throw new BadRequestException(pre + "CST 10 sem ICMS-ST calculado (verifique a MVA da UF/NCM e o cliente sujeito a ST).");
+                    return new ICMS
+                    {
+                        ICMS10 = new ICMS10
+                        {
+                            orig = orig, vBC = R2(t.BaseCalculo), pICMS = R4(t.Aliquota), vICMS = R2(t.Valor),
+                            pMVAST = LerObservacao(st.Observacao).TryGetValue("MVA", out var mvaTxt) && Dec(mvaTxt) is { } pMva ? R4(pMva) : null,
+                            vBCST = R2(st.BaseCalculo), pICMSST = R4(st.Aliquota), vICMSST = R2(st.Valor)
+                        }
+                    };
                 case "00":
                     return new ICMS { ICMS00 = new ICMS00 { orig = orig, vBC = R2(t.BaseCalculo), pICMS = R4(t.Aliquota), vICMS = R2(t.Valor) } };
                 case "40":
@@ -71,8 +88,6 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     return new ICMS { ICMS40 = g };
                 case "90":
                     return new ICMS { ICMS90 = new ICMS90 { orig = orig, vBC = R2(t.BaseCalculo), pICMS = R4(t.Aliquota), vICMS = R2(t.Valor) } };
-                case "10":
-                    throw new BadRequestException(pre + "ICMS com substituição tributária (CST 10) ainda não suportado na emissão.");
                 case "":
                     throw new BadRequestException(pre + "CST de ICMS não informado (verifique o cadastro do produto).");
                 default:
@@ -99,6 +114,33 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             if (csosn.Length == 0)
                 throw new BadRequestException(pre + "CSOSN não informado para empresa do Simples Nacional.");
             throw new BadRequestException(pre + $"CSOSN {csosn} ainda não suportado na emissão.");
+        }
+
+        // ---------------------------------------------------------------- DIFAL
+
+        private static readonly HashSet<decimal> AliquotasInterestaduais = new() { 4m, 7m, 12m };
+
+        private static ICMSUFDest? MapearDifal(string pre, NotaFiscalItemTributo? t)
+        {
+            if (t is null) return null;
+            var obs = LerObservacao(t.Observacao);
+            var pInter = obs.TryGetValue("pICMSInter", out var pi) ? Dec(pi) : null;
+            if (pInter is null || !AliquotasInterestaduais.Contains(pInter.Value))
+                throw new BadRequestException(pre + $"DIFAL exige alíquota interestadual de 4%, 7% ou 12% no ICMS do item (informada: {pInter?.ToString("0.##", CultureInfo.InvariantCulture) ?? "nenhuma"}).");
+            var pFcp = obs.TryGetValue("pFCPUFDest", out var pf) ? Dec(pf) ?? 0m : 0m;
+            var vFcp = obs.TryGetValue("vFCPUFDest", out var vf) ? Dec(vf) ?? 0m : 0m;
+            return new ICMSUFDest
+            {
+                vBCUFDest = R2(t.BaseCalculo),
+                vBCFCPUFDest = pFcp > 0m ? R2(t.BaseCalculo) : null,
+                pFCPUFDest = pFcp > 0m ? R4(pFcp) : null,
+                pICMSUFDest = R4(t.Aliquota),
+                pICMSInter = R2(pInter.Value),
+                pICMSInterPart = 100m,
+                vFCPUFDest = pFcp > 0m ? R2(vFcp) : null,
+                vICMSUFDest = R2(t.Valor),
+                vICMSUFRemet = 0m
+            };
         }
 
         // ---------------------------------------------------------------- IPI
@@ -172,11 +214,23 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         /// </summary>
         public static void PreencherTotais(ICMSTot tot, IEnumerable<Det> dets)
         {
-            decimal vBC = 0, vICMS = 0, vDeson = 0, vPIS = 0, vCOFINS = 0;
+            decimal vBC = 0, vICMS = 0, vDeson = 0, vPIS = 0, vCOFINS = 0, vBCST = 0, vST = 0, vUfDest = 0, vFcpUfDest = 0;
+            var temDifal = false;
             foreach (var d in dets)
             {
                 var i = d.imposto.ICMS;
                 if (i.ICMS00 != null) { vBC += i.ICMS00.vBC; vICMS += i.ICMS00.vICMS; }
+                if (i.ICMS10 != null)
+                {
+                    vBC += i.ICMS10.vBC; vICMS += i.ICMS10.vICMS;
+                    vBCST += i.ICMS10.vBCST; vST += i.ICMS10.vICMSST;
+                }
+                if (d.imposto.ICMSUFDest is { } dif)
+                {
+                    temDifal = true;
+                    vUfDest += dif.vICMSUFDest;
+                    vFcpUfDest += dif.vFCPUFDest ?? 0m;
+                }
                 if (i.ICMS90 != null) { vBC += i.ICMS90.vBC; vICMS += i.ICMS90.vICMS; }
                 if (i.ICMSSN900 != null) { vBC += i.ICMSSN900.vBC; vICMS += i.ICMSSN900.vICMS; }
                 if (i.ICMS40?.vICMSDeson is { } de) vDeson += de;
@@ -189,6 +243,14 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             tot.vICMSDeson = R2(vDeson);
             tot.vPIS = R2(vPIS);
             tot.vCOFINS = R2(vCOFINS);
+            tot.vBCST = R2(vBCST);
+            tot.vST = R2(vST);
+            if (temDifal)
+            {
+                tot.vICMSUFDest = R2(vUfDest);
+                tot.vFCPUFDest = R2(vFcpUfDest);
+                tot.vICMSUFRemet = 0m;
+            }
         }
 
         /// <summary>Soma do vIPI enviado nos itens (IPITrib).</summary>

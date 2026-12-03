@@ -72,6 +72,45 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             return (tpNF, idDest);
         }
 
+        /// <summary>CFOPs de venda/transferência como contribuinte SUBSTITUTO (ICMS-ST retido na nota: CST 10).</summary>
+        private static readonly HashSet<string> CfopsSubstituto = new()
+        {
+            "5401", "5402", "5403", "5408", "5409",
+            "6401", "6402", "6403", "6404", "6408", "6409"
+        };
+
+        /// <summary>
+        /// Coerência CFOP x ST: ST retido (CST 10) exige CFOP de substituto (5401/5403/6401/6403...); e esses CFOPs
+        /// exigem ST calculado. Evita NF como as do legado (5401 sem ST, 6101 com ST).
+        /// </summary>
+        public static void ValidarCfopSt(int nItem, string? cfop, bool temSt)
+        {
+            var c = (cfop ?? string.Empty).Trim();
+            var substituto = CfopsSubstituto.Contains(c);
+            if (temSt && !substituto)
+                throw new BadRequestException(
+                    $"Item {nItem}: ICMS-ST calculado com CFOP {c}. Para reter ST use o CFOP de substituto (ex.: 5401/6401 produção, 5403/6403 revenda).");
+            if (!temSt && substituto)
+                throw new BadRequestException(
+                    $"Item {nItem}: CFOP {c} é de venda com ST retido, mas o ICMS-ST não foi calculado (cliente sujeito a ST e MVA da UF/NCM cadastrados?).");
+        }
+
+        /// <summary>
+        /// indIEDest pelo cadastro: IE com dígitos = contribuinte (1, envia a IE); "ISENTO" = 2; sem IE = não contribuinte (9).
+        /// Pessoa física (CPF) é sempre 9. Fonte única para o motor (DIFAL) e para a emissão.
+        /// </summary>
+        public static int IndIeDest(bool pessoaFisica, string? inscricaoEstadual, out string? ieEnvio)
+        {
+            ieEnvio = null;
+            if (pessoaFisica) return 9;
+            var ie = (inscricaoEstadual ?? string.Empty).Trim();
+            if (ie.Equals("ISENTO", StringComparison.OrdinalIgnoreCase)) return 2;
+            var digitos = new string(ie.Where(char.IsDigit).ToArray());
+            if (digitos.Length == 0) return 9;
+            ieEnvio = digitos;
+            return 1;
+        }
+
         /// <summary>modFrete: códigos 0-4/9 da NF-e; aceita também o legado 'CIF' (0) e 'FOB' (1). Vazio = 9 (sem frete).</summary>
         public static int ModalidadeFrete(string? tipoFrete)
         {

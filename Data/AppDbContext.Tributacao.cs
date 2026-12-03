@@ -10,6 +10,7 @@ public partial class AppDbContext
     public virtual DbSet<TributacaoExcecaoProduto> TributacaoExcecoesProduto { get; set; }
     public virtual DbSet<TributacaoMva> TributacaoMvas { get; set; }
     public virtual DbSet<TributacaoClienteSt> TributacaoClientesSt { get; set; }
+    public virtual DbSet<TributacaoDifalUf> TributacaoDifalUfs { get; set; }
 
     private static void ConfigurarTributacao(ModelBuilder modelBuilder)
     {
@@ -35,6 +36,17 @@ public partial class AppDbContext
             e.Property(x => x.Mva).HasColumnType("decimal(9, 4)").HasColumnName("MVA");
             e.Property(x => x.IcmsInterno).HasColumnType("decimal(9, 4)").HasColumnName("ICMS_INTERNO");
             e.Property(x => x.IcmsInterestadual).HasColumnType("decimal(9, 4)").HasColumnName("ICMS_INTERESTADUAL");
+            e.Property(x => x.Ativo).HasColumnName("ATIVO");
+        });
+
+        modelBuilder.Entity<TributacaoDifalUf>(e =>
+        {
+            e.HasKey(x => x.Uf).HasName("PK_TRIBUTACAO_DIFAL_UF");
+            e.ToTable("TRIBUTACAO_DIFAL_UF");
+            e.Property(x => x.Uf).HasMaxLength(2).IsFixedLength().IsUnicode(false).ValueGeneratedNever().HasColumnName("UF");
+            e.Property(x => x.AliquotaInterna).HasColumnType("decimal(9, 4)").HasColumnName("ALIQUOTA_INTERNA");
+            e.Property(x => x.AliquotaFcp).HasColumnType("decimal(9, 4)").HasColumnName("ALIQUOTA_FCP");
+            e.Property(x => x.BaseDupla).HasColumnName("BASE_DUPLA");
             e.Property(x => x.Ativo).HasColumnName("ATIVO");
         });
 

@@ -9,6 +9,12 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
 
     public sealed record MvaInfo(string Uf, string Ncm, decimal Mva, decimal IcmsInterno, decimal IcmsInterestadual);
 
+    /// <summary>
+    /// Parâmetros de DIFAL (EC 87/2015, LC 190/2022) da UF de destino: alíquota interna, FCP e se a UF adota base dupla
+    /// ("por dentro": a base inclui o próprio ICMS do destino). Mantidos em TRIBUTACAO_DIFAL_UF.
+    /// </summary>
+    public sealed record DifalUfInfo(string Uf, decimal AliquotaInterna, decimal AliquotaFcp, bool BaseDupla);
+
     /// <summary>Parâmetros efetivos (já resolvidos: regime + alíquotas + exceções).</summary>
     public sealed class ParametrosTributarios
     {
@@ -89,6 +95,8 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         public bool IpiBaseIcms { get; init; }
         /// <summary>Flag 'st' do legado (TRIBUTACAO_CLIENTE_ST).</summary>
         public bool CalculaSt { get; init; }
+        /// <summary>indIEDest: 1 contribuinte, 2 isento, 9 não contribuinte (CPF ou sem IE). Padrão 1.</summary>
+        public int IndIeDest { get; init; } = 1;
     }
 
     public sealed class ItemTributacaoEntrada
@@ -119,6 +127,10 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         /// <summary>Natureza de venda (CFOP.VENDA = 'S'); PIS/COFINS só incidem em venda.</summary>
         public bool NaturezaVenda { get; init; } = true;
         public DestinatarioTributario Destinatario { get; init; } = new();
+        /// <summary>UF do emitente (empresa): define operação interestadual para o DIFAL.</summary>
+        public string? UfEmitente { get; init; }
+        /// <summary>Parâmetros de DIFAL da UF do destinatário (null = não cadastrados).</summary>
+        public DifalUfInfo? Difal { get; init; }
         public IReadOnlyList<MvaInfo> Mvas { get; init; } = Array.Empty<MvaInfo>();
         public decimal ValorFrete { get; init; }
         public decimal ValorSeguro { get; init; }

@@ -1082,18 +1082,8 @@ namespace GrupoTecnofix_Api.BLL.Services
         /// </summary>
         internal static int ResolverIndIeDest(string? inscricaoEstadual, out string? ieEnvio)
         {
-            ieEnvio = null;
-            var ie = (inscricaoEstadual ?? string.Empty).Trim();
-
-            if (ie.Equals("ISENTO", StringComparison.OrdinalIgnoreCase))
-                return 2;
-
-            var digitos = Regex.Replace(ie, "\\D", string.Empty);
-            if (digitos.Length == 0)
-                return 9;
-
-            ieEnvio = digitos;
-            return 1;
+            // Fonte única (também usada pelo motor para decidir o DIFAL).
+            return NfeCabecalhoRegras.IndIeDest(false, inscricaoEstadual, out ieEnvio);
         }
 
         /// <summary>
@@ -1137,22 +1127,25 @@ namespace GrupoTecnofix_Api.BLL.Services
                 throw new BadRequestException("NF com desoneração SUFRAMA/ZFM e IBS/CBS ainda não suportada na emissão (tratamento gALCZFMCBS não suportado).");
         }
 
-        /// <summary>vNF transmitido: formula atual (sem ST/II/IBS-CBS) menos o vICMSDeson (SUFRAMA).</summary>
+        /// <summary>
+        /// vNF transmitido (regra SEFAZ W16): produtos - desconto + frete + seguro + outras + IPI + ICMS-ST,
+        /// menos o vICMSDeson (SUFRAMA). Sem II (importação ainda não suportada) e sem IBS/CBS (vão no vNFTot).
+        /// </summary>
         internal static decimal CalcularVNfTransmitida(NotaFiscal nota, decimal vICMSDeson)
             => ReformaTributaria.DeduzirDesoneracaoIcms(
-                Math.Round((nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias) - nota.ValorDesconto, 2),
+                Math.Round((nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias + nota.ValorIcmsSt) - nota.ValorDesconto, 2),
                 vICMSDeson);
 
         /// <summary>
-        /// ValorNota (base do receber) inclui ST/II/IBS-CBS; o vNF transmitido nao. Se divergirem, bloqueia ANTES da SEFAZ
-        /// para nao transmitir cobranca/pagamento diferente do que sera cobrado.
+        /// ValorNota (base do receber) tem de ser igual ao vNF transmitido (+ IBS/CBS a partir de 2027). Se divergirem
+        /// (ex.: II de importação, ainda não suportado), bloqueia ANTES da SEFAZ para nao transmitir cobranca diferente.
         /// </summary>
         internal static void ValidarTotalTransmitido(NotaFiscal nota, decimal vNF) => ValidarTotalTransmitido(nota, vNF, nota.DataEmissao);
 
         internal static void ValidarTotalTransmitido(NotaFiscal nota, decimal vNF, DateOnly dataTransmitida)
         {
             // Reforma (>= 2027-01-01): a UNICA diferenca permitida entre ValorNota e o vNF (mundo ICMS) sao os valores
-            // IBS/CBS (vNFTot = vNF + reforma, enviado no XML). ST/II continuam bloqueando (vST/vII nao sao transmitidos).
+            // IBS/CBS (vNFTot = vNF + reforma, enviado no XML). A ST ja esta no vNF; II continua bloqueando (vII nao transmitido).
             // Imposto Seletivo: o motor nao o gera e nao ha grupo IS por item no request -> bloqueia se > 0.
             if (ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida) && nota.ValorIs != 0m)
                 throw new BadRequestException("Imposto Seletivo (IS) ainda não suportado na emissão.");
@@ -1162,7 +1155,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             {
                 var pt = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
                 throw new BadRequestException(
-                    $"NF com ST/II/IBS-CBS no total ainda não suportada na emissão: o vNF mais IBS/CBS ({totalEsperado.ToString("N2", pt)}) difere do valor da nota ({valorNota.ToString("N2", pt)}).");
+                    $"O valor da nota ({valorNota.ToString("N2", pt)}) difere do que será transmitido: o vNF mais IBS/CBS ({totalEsperado.ToString("N2", pt)}). Recalcule a nota; importação (II) ainda não é suportada na emissão.");
             }
         }
 
@@ -1350,6 +1343,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
                 // Impostos: exatamente o que o motor calculou e gravou, no grupo da ACBr correspondente ao CST/CSOSN.
                 var impostoItem = NfeImpostoMapper.Mapear(numeroItem, it.NotaFiscalItemTributos, simples);
+                NfeCabecalhoRegras.ValidarCfopSt(numeroItem, it.Cfop, impostoItem.Imposto.ICMS.ICMS10 != null);
 
                 var det = new Det
                 {
@@ -1402,6 +1396,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                     $"IPI dos itens ({vIpiItens:N2}) difere do IPI da nota ({nota.ValorIpi:N2}). Recalcule a nota antes de emitir.");
             if (Math.Abs(req.InfNFe.Total.ICMSTot.vICMSDeson - Math.Round(vICMSDeson, 2)) > 0.01m)
                 throw new BadRequestException("ICMS desonerado dos itens difere do total da nota. Recalcule a nota antes de emitir.");
+            // vST dos itens = ICMS-ST da nota (que compõe o vNF/ValorNota e as parcelas).
+            if (req.InfNFe.Total.ICMSTot.vST != Math.Round(nota.ValorIcmsSt, 2, MidpointRounding.AwayFromZero))
+                throw new BadRequestException(
+                    $"ICMS-ST dos itens ({req.InfNFe.Total.ICMSTot.vST:N2}) difere do ICMS-ST da nota ({nota.ValorIcmsSt:N2}). Recalcule a nota antes de emitir.");
+            ValidarDifalObrigatorio(req, simples);
 
             // Transporte: modalidade, transportadora e volumes do cabeçalho da nota.
             req.InfNFe.Transp = await MontarTransporteAsync(nota, ct);
@@ -1414,6 +1413,25 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (infCpl != null) req.InfNFe.InfAdic = new InfAdic { infCpl = infCpl };
 
             return req;
+        }
+
+        /// <summary>
+        /// SEFAZ (rejeição 694): operação interestadual (idDest 2) com consumidor final não contribuinte (indFinal 1,
+        /// indIEDest 9) exige o grupo ICMSUFDest nos itens com ICMS destacado. Bloqueia antes da SEFAZ.
+        /// Simples Nacional: não gerado (cláusula 9ª do Conv. 93/15 suspensa pelo STF na ADI 5464) — confirmar com o contador.
+        /// </summary>
+        internal static void ValidarDifalObrigatorio(EmitirNfeRequestLocal req, bool simples)
+        {
+            var ide = req.InfNFe.Ide;
+            if (simples || ide.idDest != 2 || ide.indFinal != 1 || req.InfNFe.Dest.indIEDest != 9) return;
+            var faltando = req.InfNFe.Det
+                .Where(d => d.imposto.ICMSUFDest == null
+                            && ((d.imposto.ICMS.ICMS00?.vICMS ?? 0m) > 0m || (d.imposto.ICMS.ICMS90?.vICMS ?? 0m) > 0m))
+                .Select(d => d.nItem).ToList();
+            if (faltando.Count > 0)
+                throw new BadRequestException(
+                    $"Venda interestadual para não contribuinte exige DIFAL (ICMS da UF {req.InfNFe.Dest.enderDest.UF}), não calculado nos itens {string.Join(", ", faltando)}. " +
+                    "Cadastre a alíquota interna da UF (tributacao/difal-uf) e recalcule a nota.");
         }
 
         private async Task<Transp> MontarTransporteAsync(NotaFiscal nota, CancellationToken ct)

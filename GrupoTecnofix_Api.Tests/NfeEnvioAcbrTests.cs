@@ -213,7 +213,7 @@ public class NfeEnvioAcbrTests
     }
 
     [Fact]
-    public void St_Cst10_BloqueiaNestaEtapa()
+    public void Cst10_SemIcmsStCalculado_Bloqueia()
     {
         var ts = new List<NotaFiscalItemTributo> { Trib("ICMS", cst: "10"), Trib("PIS", cst: "01"), Trib("COFINS", cst: "01") };
         Assert.Throws<BadRequestException>(() => NfeImpostoMapper.Mapear(1, ts, simples: false));

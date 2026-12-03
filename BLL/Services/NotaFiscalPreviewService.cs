@@ -83,13 +83,22 @@ namespace GrupoTecnofix_Api.BLL.Services
                 Uf = destInfo.Uf,
                 Suframa = destInfo.Suframa,
                 IpiBaseIcms = destInfo.IpiBaseIcms,
-                CalculaSt = destInfo.CalculaSt
+                CalculaSt = destInfo.CalculaSt,
+                IndIeDest = destInfo.IndIeDest
             };
 
             var mvas = destinatario.CalculaSt
                 ? (await _tribRepo.ListMvaAtivasAsync(destinatario.Uf, ct))
                     .Select(m => new MvaInfo(m.Uf, m.Ncm, m.Mva, m.IcmsInterno, m.IcmsInterestadual)).ToList()
                 : new List<MvaInfo>();
+
+            // DIFAL: parâmetros da UF de destino (só quando o destinatário é não contribuinte).
+            DifalUfInfo? difal = null;
+            if (destinatario.IndIeDest == 9 && !string.IsNullOrWhiteSpace(destinatario.Uf))
+            {
+                var d = (await _tribRepo.ListDifalUfAtivasAsync(destinatario.Uf.Trim().ToUpperInvariant(), ct)).FirstOrDefault();
+                if (d != null) difal = new DifalUfInfo(d.Uf, d.AliquotaInterna, d.AliquotaFcp, d.BaseDupla);
+            }
 
             return MotorTributario.Calcular(new EntradaTributacao
             {
@@ -98,6 +107,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                 IdNaturezaOperacao = dto.IdNaturezaOperacao,
                 NaturezaVenda = string.Equals(natureza.Venda?.Trim(), "S", StringComparison.OrdinalIgnoreCase),
                 Destinatario = destinatario,
+                UfEmitente = empresa?.Uf,
+                Difal = difal,
                 Mvas = mvas,
                 ValorFrete = dto.ValorFrete,
                 ValorSeguro = dto.ValorSeguro,

@@ -178,13 +178,16 @@ public class MotorTributarioTests
         var mvas = new[] { new MvaInfo("SP", "7318.15.00", 40m, 18m, 12m) };
         var r = Calc(Params(RegimeTributario.Presumido), st: true, mvas: mvas);
 
+        // Base ST = (352 + IPI 17,60) x 1,40 = 517,44. ST = 517,44 x 18% - ICMS próprio 63,36 = 29,78
+        // (Conv. ICMS 142/18). O legado deduzia 352 x 12% (coluna "interestadual" da tabela) = 50,90, o que só
+        // coincide com a lei quando a alíquota própria é a da tabela, como nas NF reais 5401/6401.
         var st = T(r, "ICMS_ST");
         Assert.Equal(517.44m, st.BaseCalculo);
-        Assert.Equal(50.90m, st.Valor);
+        Assert.Equal(29.78m, st.Valor);
         Assert.Equal("10", T(r, "ICMS").Cst);
         Assert.Equal(517.44m, r.BaseIcmsSt);
-        Assert.Equal(50.90m, r.ValorIcmsSt);
-        Assert.Equal(420.50m, r.ValorNota);
+        Assert.Equal(29.78m, r.ValorIcmsSt);
+        Assert.Equal(399.38m, r.ValorNota);
     }
 
     [Fact]

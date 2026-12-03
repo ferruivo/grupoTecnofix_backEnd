@@ -125,8 +125,10 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 : it.CstIpi;
 
             // ---- ICMS ----
+            // IPI integra a base do ICMS quando o cliente pede (Cliente.IpiBc) e, por regra (CF art. 155 §2º XI),
+            // na venda a não contribuinte (consumidor final, indIEDest 9).
             var icmsBaseBruta = valorItem + item.ValorFrete + item.ValorSeguro + item.ValorOutrasDespesas
-                                + (dest.IpiBaseIcms ? vIpi : 0m);
+                                + (dest.IpiBaseIcms || dest.IndIeDest == 9 ? vIpi : 0m);
 
             var icms = new NotaFiscalPreviewTributoDto { TipoTributo = "ICMS" };
             var extras = new List<NotaFiscalPreviewTributoDto>();
@@ -184,8 +186,12 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     res.Avisos.Add($"Item {item.Item}: cliente sujeito a ICMS-ST mas sem MVA para UF {dest.Uf} / NCM {it.Ncm}; ST não calculado.");
                 if (mva != null)
                 {
-                    var baseSt = (valorItem + vIpi) * (1m + mva.Mva / 100m);
-                    var vSt = baseSt * mva.IcmsInterno / 100m - valorItem * mva.IcmsInterestadual / 100m;
+                    // Conv. ICMS 142/18 cl. 13: base ST = (valor do produto - desconto + frete + seguro + outras despesas + IPI)
+                    // x (1 + MVA); ICMS-ST = base ST x alíquota interna do destino - ICMS da operação própria.
+                    // (O legado usava qtd x preço + IPI e deduzia "valor x ICMS interestadual" da tabela: igual quando não há
+                    // frete/despesas e a alíquota própria coincide com a da tabela — caso das NF reais 5401/6401 de 2026.)
+                    var baseSt = (valorItem + item.ValorFrete + item.ValorSeguro + item.ValorOutrasDespesas + vIpi) * (1m + mva.Mva / 100m);
+                    var vSt = R2(baseSt) * mva.IcmsInterno / 100m - icms.Valor;
                     icms.Cst = TributacaoDefaults.CstIcmsSt;
                     extras.Add(new NotaFiscalPreviewTributoDto
                     {
@@ -194,7 +200,7 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                         BaseCalculo = R2(baseSt),
                         Aliquota = R4(mva.IcmsInterno),
                         Valor = Math.Max(0m, R2(vSt)),
-                        Observacao = Inv($"MVA={mva.Mva:0.00##};ICMS interestadual={mva.IcmsInterestadual:0.00##}")
+                        Observacao = Inv($"MVA={mva.Mva:0.00##}")
                     });
                 }
 
@@ -207,6 +213,15 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     icms.CodigoBeneficioFiscal = TributacaoDefaults.SuframaCodigoBeneficio;
                     icms.Observacao = Inv($"motDesICMS={TributacaoDefaults.SuframaMotivoDesoneracao} (Suframa);indDeduzDeson=1;vICMSDeson={deson:0.00}");
                     item.ValorDesoneracaoIcms = deson;
+                }
+
+                // DIFAL: interestadual para não contribuinte (consumidor final) com ICMS próprio destacado.
+                if (ExigeDifal(e, icms))
+                {
+                    if (e.Difal == null)
+                        res.Avisos.Add($"Item {item.Item}: venda interestadual para não contribuinte exige DIFAL, mas a UF {dest.Uf} não tem alíquota interna cadastrada (TRIBUTACAO_DIFAL_UF); a emissão será bloqueada.");
+                    else
+                        extras.Add(CalcularDifal(icms, e.Difal));
                 }
 
                 vIcms = icms.Valor;
@@ -234,6 +249,52 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
 
             // ---- IBS/CBS ----
             AdicionarIbsCbs(p, item, simples);
+        }
+
+        /// <summary>DIFAL só no regime normal, operação interestadual (UF emitente != UF destino, não exterior),
+        /// destinatário não contribuinte (indIEDest 9) e item com ICMS próprio destacado (não isento/ST/Suframa).</summary>
+        internal static bool ExigeDifal(EntradaTributacao e, NotaFiscalPreviewTributoDto icms)
+        {
+            var ufEmit = (e.UfEmitente ?? string.Empty).Trim().ToUpperInvariant();
+            var ufDest = (e.Destinatario.Uf ?? string.Empty).Trim().ToUpperInvariant();
+            return e.Parametros.Regime != RegimeTributario.Simples
+                && e.Destinatario.IndIeDest == 9
+                && !e.Destinatario.Suframa
+                && ufEmit.Length == 2 && ufDest.Length == 2 && ufDest != "EX" && ufEmit != ufDest
+                && icms.Valor > 0m;
+        }
+
+        /// <summary>
+        /// ICMS para a UF de destino (partilha 100% desde 2019). Base única: vBC x (pInterna - pInter).
+        /// Base dupla (LC 190/22, UFs que a adotam): base = (vBC - ICMS de origem) / (1 - (pInterna + pFCP)), e
+        /// DIFAL = base x pInterna - ICMS de origem. FCP = base x pFCP. Não compõe o vNF (recolhido por GNRE).
+        /// </summary>
+        internal static NotaFiscalPreviewTributoDto CalcularDifal(NotaFiscalPreviewTributoDto icms, DifalUfInfo d)
+        {
+            var vBc = icms.BaseCalculo;
+            var pInter = icms.Aliquota;
+            var vIcmsOrigem = icms.Valor;
+            decimal baseDest, vDifal;
+            if (d.BaseDupla)
+            {
+                baseDest = R2((vBc - vIcmsOrigem) / (1m - (d.AliquotaInterna + d.AliquotaFcp) / 100m));
+                vDifal = R2(baseDest * d.AliquotaInterna / 100m - vIcmsOrigem);
+            }
+            else
+            {
+                baseDest = vBc;
+                vDifal = R2(vBc * (d.AliquotaInterna - pInter) / 100m);
+            }
+            var vFcp = R2(baseDest * d.AliquotaFcp / 100m);
+
+            return new NotaFiscalPreviewTributoDto
+            {
+                TipoTributo = "ICMS_DIFAL",
+                BaseCalculo = baseDest,
+                Aliquota = R4(d.AliquotaInterna),
+                Valor = Math.Max(0m, vDifal),
+                Observacao = Inv($"pICMSInter={pInter:0.00##};pFCPUFDest={d.AliquotaFcp:0.00##};vFCPUFDest={vFcp:0.00};baseDupla={(d.BaseDupla ? 1 : 0)}")
+            };
         }
 
         private static void AdicionarPisCofins(
