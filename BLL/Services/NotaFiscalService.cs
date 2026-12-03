@@ -666,8 +666,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             // Precisa coincidir com ValorNota (base do contas a receber) - ValorNota nao e sobrescrito.
             var vNF = CalcularVNfTransmitida(nota, previewMotor?.ValorDesoneracaoIcms ?? 0m);
             var valorReforma = CalcularValorReforma(nota, dataTransmitida);
-            ValidarReformaSuportada(previewMotor?.RegimeTributario, previewMotor?.Suframa ?? false,
-                previewMotor?.ValorDesoneracaoIcms ?? 0m, valorReforma);
+            ValidarReformaSuportada(previewMotor?.RegimeTributario, dataTransmitida, nota.NotaFiscalItems);
             ValidarTotalTransmitido(nota, vNF, dataTransmitida);
             // vNFTot (reforma) = vNF + IBS/CBS; coincide com ValorNota (validado acima). 0 antes de 2027 / sem IBS-CBS.
 
@@ -1135,14 +1134,30 @@ namespace GrupoTecnofix_Api.BLL.Services
                     $"A data de emissão da NF ({dataEmissaoNf:dd/MM/yyyy}) e a data transmitida ({dataTransmitida:dd/MM/yyyy}) ficam em regimes diferentes da reforma tributária; ajuste a data da NF.");
         }
 
-        /// <summary>Casos da reforma ainda nao suportados na emissao (bloqueiam so quando ha IBS/CBS a informar).</summary>
-        internal static void ValidarReformaSuportada(string? regimeTributario, bool suframa, decimal vICMSDeson, decimal valorReforma)
+        /// <summary>
+        /// Reforma a partir de 2027 (pela data transmitida):
+        ///  - Simples: exige IBS/CBS do Simples calculado em todos os itens (alíquotas efetivas do mês cadastradas);
+        ///  - Regime normal: ainda não suportado (CBS plena sem alíquota definida aqui, fim do PIS/COFINS e
+        ///    tratamento da ZFM pendentes) — bloqueia em vez de emitir com tributos de 2026.
+        /// Antes de 2027 não bloqueia (regime normal informa IBS/CBS de teste; Simples não informa).
+        /// </summary>
+        internal static void ValidarReformaSuportada(string? regimeTributario, DateOnly dataTransmitida, IEnumerable<NotaFiscalItem> itens)
         {
-            if (valorReforma == 0m) return;
+            if (!ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida)) return;
             if (string.Equals(regimeTributario?.Trim(), "SIMPLES", StringComparison.OrdinalIgnoreCase))
-                throw new BadRequestException("Simples Nacional sob a reforma ainda não suportado: confirmar regra com o contador.");
-            if (suframa || vICMSDeson > 0m)
-                throw new BadRequestException("NF com desoneração SUFRAMA/ZFM e IBS/CBS ainda não suportada na emissão (tratamento gALCZFMCBS não suportado).");
+            {
+                var semIbsCbs = itens.Where(i => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
+                        .All(t => !string.Equals(t.TipoTributo?.Trim(), "CBS_SN", StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                if (semIbsCbs.Count > 0)
+                    throw new BadRequestException(
+                        "Simples Nacional a partir de 2027: cadastre as alíquotas efetivas de IBS/CBS do mês de emissão " +
+                        "(PUT /api/tributacao/simples-aliquotas) e recalcule a nota.");
+                return;
+            }
+            throw new BadRequestException(
+                "Emissão no regime normal a partir de 2027 ainda não suportada: a CBS plena (alíquota de 2027), o fim do PIS/COFINS " +
+                "e a ZFM ainda não estão implementados no ERP.");
         }
 
         /// <summary>
@@ -1270,11 +1285,6 @@ namespace GrupoTecnofix_Api.BLL.Services
             // Reforma: vPag/fat/dup/parcelas (e o receber, via ValorNota) usam vNFTot = vNF + reforma; ICMSTot.vNF continua o vNF.
             // (UNVERIFIED: a doc/swagger nao diz se a soma de detPag/cobr e conferida contra vNF ou vNFTot; ver task-10c-report.)
             var vNFTot = Math.Round(vNF + valorReforma, 2, MidpointRounding.AwayFromZero);
-            if (valorReforma != 0m)
-            {
-                req.InfNFe.Total.vNFTot = vNFTot;
-                req.InfNFe.Total.IBSCBSTot = IbsCbsNfeMapper.MapearTotais(nota);
-            }
             var cobranca = await _cobrancaNfe.MontarAsync(nota, vNFTot, vICMSDeson, suframa, ct);
             req.InfNFe.Pag = cobranca.Pag;
             req.InfNFe.Cobr = cobranca.Cobr;
@@ -1400,9 +1410,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                     imposto = impostoItem.Imposto
                 };
 
-                // Reforma (IBS/CBS): mapeia o que o motor gravou (sem recalcular); so >= 2027 e com valor > 0.
-                if (valorReforma != 0m)
-                    det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(it.NotaFiscalItemTributos);
+                // Reforma (IBS/CBS): mapeia o que o motor gravou (sem recalcular). Regime normal desde 2026 (dever
+                // documental desde 03/08/2026, Ato Conjunto RFB/CGIBS 4); Simples a partir de 2027 (gTribSN + cAtivSN).
+                det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(it.NotaFiscalItemTributos);
+                if (simples && det.imposto.IBSCBS != null)
+                    det.prod.cAtivSN = IbsCbsNfeMapper.AtividadeSimples(it.NotaFiscalItemTributos);
 
                 req.InfNFe.Det.Add(det);
             }
@@ -1412,6 +1424,19 @@ namespace GrupoTecnofix_Api.BLL.Services
                 req.InfNFe.Det.Select(d => d.prod.CFOP), ufEmitente, req.InfNFe.Dest.enderDest.UF);
             req.InfNFe.Ide.tpNF = tpNF;
             req.InfNFe.Ide.idDest = idDest;
+
+            // IBS/CBS: totais somados dos itens, vItem por item e vNFTot = soma dos vItem (= vNF + IBS/CBS a partir de 2027).
+            req.InfNFe.Total.IBSCBSTot = IbsCbsNfeMapper.MapearTotais(req.InfNFe.Det);
+            if (req.InfNFe.Total.IBSCBSTot != null)
+            {
+                var compoe = ReformaTributaria.IbsCbsCompoeTotal(DateOnly.FromDateTime(dhEmi.DateTime));
+                foreach (var d in req.InfNFe.Det) d.vItem = IbsCbsNfeMapper.ValorItem(d, compoe);
+                var somaItens = req.InfNFe.Det.Sum(d => d.vItem ?? 0m);
+                if (somaItens != vNFTot)
+                    throw new BadRequestException(
+                        $"Soma dos valores dos itens ({somaItens:N2}) difere do total da nota com IBS/CBS ({vNFTot:N2}). Recalcule a nota antes de emitir.");
+                req.InfNFe.Total.vNFTot = vNFTot;
+            }
 
             // Totais de ICMS/PIS/COFINS = soma dos grupos enviados nos itens (a SEFAZ confere item x total).
             NfeImpostoMapper.PreencherTotais(req.InfNFe.Total.ICMSTot, req.InfNFe.Det);
