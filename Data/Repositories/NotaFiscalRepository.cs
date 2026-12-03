@@ -104,6 +104,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .Include(x => x.NotaFiscalItems)
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
+                .Include(x => x.NotaFiscalReferencias)
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 
@@ -114,6 +115,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .Include(x => x.NotaFiscalItems)
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
+                .Include(x => x.NotaFiscalReferencias)
                 .FirstOrDefaultAsync(x =>
                     x.NumeroNota == numeroNota &&
                     x.Serie == serie &&
@@ -283,6 +285,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 .Include(x => x.NotaFiscalItems)
                     .ThenInclude(x => x.NotaFiscalItemTributos)
                 .Include(x => x.NotaFiscalEventos)
+                .Include(x => x.NotaFiscalReferencias)
                 .FirstOrDefaultAsync(x => x.IdNotaFiscal == idNotaFiscal, ct);
         }
 

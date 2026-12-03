@@ -8,23 +8,41 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
         string? CstIpi = null,          // CST de IPI forçado (quando ZeraIpi)
         bool ZeraPisCofins = false,     // PIS/COFINS zerados
         string? CstPisCofins = null,    // CST forçado de PIS/COFINS (quando ZeraPisCofins)
-        bool Csosn900 = false);         // Simples: CSOSN 900 com base/valor de ICMS informados
+        bool Csosn900 = false,          // Simples: CSOSN 900 com base/valor de ICMS informados
+        string? CEnqIpi = null);        // cEnq do IPI quando ZeraIpi (padrão 999)
 
-    /// <summary>Fonte: UComunicaSefaz.pas (1283-1400, 1445, 1522, 1654).</summary>
+    /// <summary>
+    /// Fonte: UComunicaSefaz.pas (1283-1400, 1445, 1522, 1654) + NF-e autorizadas em 2026 (Xmls/).
+    /// Simples Nacional: CFOP que não é venda (CFOP.VENDA = 'N') e não é devolução sai com CSOSN 400 (sem crédito) — ver MotorTributario.
+    /// </summary>
     public static class CfopRegrasTributarias
     {
+        // Remessas sem incidência/suspensas: IPI com CST 50 e alíquota zero (como as NF autorizadas do legado).
+        // CONFIRMAR COM O CONTADOR: suspensão do IPI (CST 55 + cEnq de suspensão) seria o enquadramento mais preciso.
+        private static readonly RegraCfop RemessaIndustrializacao = new(ZeraIcms: true, CstIcms: "50", ZeraIpi: true, CstIpi: "50");
+        private static readonly RegraCfop Conserto = new(ZeraIcms: true, CstIcms: "41", ZeraIpi: true, CstIpi: "50");
+        // Devolução: ICMS e IPI destacados como na compra (estorno do crédito); no Simples, CSOSN 900 com base/valor.
+        // (O legado "zerava" o ICMS do 5202 no regime normal, mas as NF 5202 autorizadas em 2026 destacam 18%.)
+        private static readonly RegraCfop Devolucao = new(Csosn900: true);
+
         private static readonly IReadOnlyDictionary<string, RegraCfop> Regras =
             new Dictionary<string, RegraCfop>(StringComparer.Ordinal)
             {
                 // 5949/6949: ICMS zerado com CST 90 (outras). Antes saía o CST do produto (ex.: 00) com base zero — incoerente.
                 ["5949"] = new(ZeraIcms: true, CstIcms: "90"),
                 ["6949"] = new(ZeraIcms: true, CstIcms: "90"),
-                ["5901"] = new(ZeraIcms: true, CstIcms: "50"),
+                ["5901"] = RemessaIndustrializacao,
+                ["6901"] = RemessaIndustrializacao,
+                ["5915"] = Conserto,
+                ["6915"] = Conserto,
+                ["5916"] = Conserto,
+                ["6916"] = Conserto,
                 ["6923"] = new(ZeraIcms: true, CstIcms: "90", ZeraIpi: true, CstIpi: "99",
                                ZeraPisCofins: true, CstPisCofins: TributacaoDefaults.CstPisCofinsOutras),
-                // Devolução: Delphi zera ICMS (normal) só no 5202; no Simples, 5202/6202 => CSOSN 900.
-                ["5202"] = new(ZeraIcms: true, Csosn900: true),
-                ["6202"] = new(Csosn900: true),
+                ["5201"] = Devolucao,
+                ["6201"] = Devolucao,
+                ["5202"] = Devolucao,
+                ["6202"] = Devolucao,
             };
 
         private static readonly RegraCfop SemRegra = new();

@@ -68,6 +68,8 @@ namespace GrupoTecnofix_Api.Utils.Tributacao
         public const string CsosnComCredito = "101";
         public const string CsosnSemCredito = "102";
         public const string CsosnOutros = "900";
+        /// <summary>CSOSN 400: não tributada pelo Simples (remessas/outras saídas que não são venda).</summary>
+        public const string CsosnNaoTributada = "400";
 
         // Naturezas (ID_CFOP legado) em que o Simples mantém vBC/vICMS no total (Delphi: idnatureza_op 1 e 5)
         public static readonly int[] NaturezasSimplesMantemTotalIcms = { 1, 5 };

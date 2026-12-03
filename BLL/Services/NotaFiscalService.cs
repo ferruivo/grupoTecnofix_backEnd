@@ -253,6 +253,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             CancellationToken ct)
         {
             var nota = _mapper.Map<NotaFiscal>(dto);
+            if (dto.ChavesReferenciadas != null) AplicarReferencias(nota, dto.ChavesReferenciadas);
 
             nota.Status = string.IsNullOrWhiteSpace(nota.Status)
                 ? "DIGITADA"
@@ -316,6 +317,22 @@ namespace GrupoTecnofix_Api.BLL.Services
         /// Aplica o DTO sobre a nota rastreada: cabeçalho só sobrescreve quando informado; itens por
         /// IdNotaFiscalItem (atualiza / adiciona / remove ausentes), sem Clear() em coleção rastreada com FK obrigatória.
         /// </summary>
+        /// <summary>
+        /// Substitui as chaves referenciadas (NFref) da nota pelas informadas (normalizadas e validadas).
+        /// Relação obrigatória com cascade: removidas da coleção são excluídas pelo EF (órfãs).
+        /// </summary>
+        internal static void AplicarReferencias(NotaFiscal nota, IEnumerable<string?> chaves)
+        {
+            var novas = NfeCabecalhoRegras.NormalizarChaves(chaves);
+            if (nota.ChaveAcesso != null && novas.Contains(nota.ChaveAcesso.Trim().ToUpperInvariant()))
+                throw new BadRequestException("A nota não pode referenciar a própria chave de acesso.");
+            nota.NotaFiscalReferencias ??= new List<NotaFiscalReferencia>();
+            foreach (var r in nota.NotaFiscalReferencias.Where(r => !novas.Contains(r.ChaveAcesso)).ToList())
+                nota.NotaFiscalReferencias.Remove(r);
+            foreach (var c in novas.Where(c => nota.NotaFiscalReferencias.All(r => r.ChaveAcesso != c)))
+                nota.NotaFiscalReferencias.Add(new NotaFiscalReferencia { ChaveAcesso = c });
+        }
+
         internal void AplicarUpdate(NotaFiscal nota, NotaFiscalUpdateDto dto)
         {
             static string? Txt(string? v) => string.IsNullOrWhiteSpace(v) ? null : v;
@@ -327,6 +344,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             if (Txt(dto.TipoMovimento) is { } tm) nota.TipoMovimento = tm;
             if (dto.Finalidade.HasValue) nota.Finalidade = dto.Finalidade.Value;
+            if (dto.ChavesReferenciadas != null) AplicarReferencias(nota, dto.ChavesReferenciadas);
             if (Txt(dto.TipoOperacao) is { } top) nota.TipoOperacao = top;
             if (dto.DataEmissao.HasValue && dto.DataEmissao.Value != default) nota.DataEmissao = dto.DataEmissao.Value;
             if (dto.DataSaidaEntrada.HasValue) nota.DataSaidaEntrada = dto.DataSaidaEntrada;
@@ -1220,7 +1238,14 @@ namespace GrupoTecnofix_Api.BLL.Services
             // tpNF/idDest: definidos pelos CFOPs dos itens + UF do destinatário (ver final do método).
             req.InfNFe.Ide.tpEmis = 1;
             req.InfNFe.Ide.tpAmb = req.Ambiente.Equals("producao", StringComparison.OrdinalIgnoreCase) ? 1 : 2;
-            req.InfNFe.Ide.finNFe = (int)(nota.Finalidade == 0 ? 1 : nota.Finalidade);
+            // Finalidade pelo CFOP (devolução => 4) + documentos referenciados (obrigatórios em 2/3/4). A nota guarda o
+            // finNFe efetivo (a cobrança/tPag usa nota.Finalidade logo abaixo).
+            var referencias = (nota.NotaFiscalReferencias ?? new List<NotaFiscalReferencia>()).Select(r => r.ChaveAcesso).ToList();
+            nota.Finalidade = NfeCabecalhoRegras.Finalidade(
+                (int)nota.Finalidade, nota.NotaFiscalItems.Select(i => i.Cfop), referencias.Count);
+            req.InfNFe.Ide.finNFe = (int)nota.Finalidade;
+            if (referencias.Count > 0)
+                req.InfNFe.Ide.NFref = referencias.Select(c => new NFref { refNFe = c }).ToList();
             
             req.InfNFe.Ide.indPres = 0;
             req.InfNFe.Ide.procEmi = 0;

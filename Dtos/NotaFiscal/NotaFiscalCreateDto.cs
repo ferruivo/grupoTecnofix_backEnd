@@ -37,6 +37,9 @@
         public string? Observacao { get; set; }
         public string? ObservacaoAdicional { get; set; }
 
+        /// <summary>Chaves de acesso referenciadas (NFref): devolução, retorno, complementar/ajuste.</summary>
+        public List<string>? ChavesReferenciadas { get; set; }
+
         public string UsuarioEmissao { get; set; } = string.Empty;
 
         public List<NotaFiscalItemCreateDto> Itens { get; set; } = [];
