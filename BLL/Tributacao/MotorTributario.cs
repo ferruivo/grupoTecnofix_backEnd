@@ -144,6 +144,12 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                     icms.Aliquota = R4(it.PercentualIcms);
                     icms.Valor = R2(icmsBaseBruta * it.PercentualIcms / 100m);
                 }
+                else if (!e.NaturezaVenda)
+                {
+                    // Remessa/amostra/outras saídas que não são venda: sem crédito de ICMS ao destinatário (o legado
+                    // emitia CSOSN 101 com crédito em 5901/5915, indevido: o crédito do art. 23 da LC 123 é da venda).
+                    icms.Csosn = TributacaoDefaults.CsosnNaoTributada;
+                }
                 else if (SomenteDigitos(dest.Documento).Length == 14)
                 {
                     icms.Csosn = TributacaoDefaults.CsosnComCredito;
@@ -240,7 +246,10 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 BaseCalculo = R2(ipiBase),
                 Aliquota = R4(ipiAliq),
                 Valor = vIpi,
-                Observacao = ipiZera ? "cEnq=" + TributacaoDefaults.CodigoEnquadramentoIpi : null
+                // cEnq: o da regra do CFOP (padrão 999); SUFRAMA usa 109.
+                Observacao = regra.ZeraIpi ? "cEnq=" + (regra.CEnqIpi ?? TributacaoDefaults.CodigoEnquadramentoIpiPadrao)
+                    : dest.Suframa ? "cEnq=" + TributacaoDefaults.CodigoEnquadramentoIpi
+                    : null
             });
 
             // ---- PIS/COFINS (regime normal) ----

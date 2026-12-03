@@ -50,6 +50,14 @@ public class Ide
     public int indPres { get; set; }
     public int procEmi { get; set; }
     public string verProc { get; set; } = "1.0";
+    /// <summary>Documentos referenciados (devolução, retorno, complementar, ajuste). Omitido quando vazio.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<NFref>? NFref { get; set; }
+}
+
+/// <summary>Documento fiscal referenciado: NF-e (refNFe = chave de 44 posições).</summary>
+public class NFref
+{
+    public string refNFe { get; set; } = string.Empty;
 }
 
 public class Emit

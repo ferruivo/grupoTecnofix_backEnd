@@ -72,6 +72,83 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             return (tpNF, idDest);
         }
 
+        // ---------------------------------------------------------------- documentos referenciados / finalidade
+
+        /// <summary>Sufixos (3 últimos dígitos) de CFOP de devolução, válidos com os prefixos 1, 2, 3, 5, 6 e 7.</summary>
+        private static readonly HashSet<string> SufixosDevolucao = new()
+        {
+            "201", "202", "208", "209", "210", "410", "411", "412", "413", "503", "553", "555", "556", "660", "661", "662", "918", "919"
+        };
+
+        public static bool EhCfopDevolucao(string? cfop)
+        {
+            var c = (cfop ?? string.Empty).Trim();
+            return c.Length == 4 && "123567".Contains(c[0]) && SufixosDevolucao.Contains(c[1..]);
+        }
+
+        /// <summary>
+        /// Normaliza e valida as chaves de acesso referenciadas: 44 posições, só dígitos e letras maiúsculas
+        /// (CNPJ alfanumérico, NT 2026.004), sem repetição. DV (módulo 11) conferido só quando a chave é toda numérica
+        /// (o algoritmo da chave alfanumérica depende da especificação conjunta vigente).
+        /// </summary>
+        public static List<string> NormalizarChaves(IEnumerable<string?>? chaves)
+        {
+            var res = new List<string>();
+            foreach (var bruta in chaves ?? Enumerable.Empty<string?>())
+            {
+                var c = new string((bruta ?? string.Empty).Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+                if (c.Length == 0) continue;
+                if (c.Length != 44 || !c.All(ch => ch is >= '0' and <= '9' or >= 'A' and <= 'Z'))
+                    throw new BadRequestException($"Chave de acesso referenciada inválida: '{bruta}' (deve ter 44 posições).");
+                if (c.All(char.IsDigit) && DigitoVerificador(c[..43]) != c[43] - '0')
+                    throw new BadRequestException($"Chave de acesso referenciada com dígito verificador inválido: {c}.");
+                if (!res.Contains(c)) res.Add(c);
+            }
+            return res;
+        }
+
+        /// <summary>DV da chave numérica: módulo 11 com pesos 2..9 da direita para a esquerda; resto 0 ou 1 => 0.</summary>
+        internal static int DigitoVerificador(string chave43)
+        {
+            int soma = 0, peso = 2;
+            for (var i = chave43.Length - 1; i >= 0; i--)
+            {
+                soma += (chave43[i] - '0') * peso;
+                peso = peso == 9 ? 2 : peso + 1;
+            }
+            var resto = soma % 11;
+            return resto < 2 ? 0 : 11 - resto;
+        }
+
+        /// <summary>
+        /// finNFe efetivo + validação das referências (antes da SEFAZ):
+        /// CFOP de devolução => finNFe 4 (aplicado automaticamente; o legado sempre emitia assim); finNFe 4 só com CFOP de
+        /// devolução; itens não podem misturar devolução e outras operações; finNFe 2/3/4 exigem ao menos uma chave referenciada.
+        /// </summary>
+        public static int Finalidade(int finalidadeNota, IEnumerable<string?> cfops, int qtdReferencias)
+        {
+            var lista = cfops.Select(c => (c ?? string.Empty).Trim()).ToList();
+            var devol = lista.Count(EhCfopDevolucao);
+            if (devol > 0 && devol < lista.Count)
+                throw new BadRequestException("A nota mistura itens de devolução com outras operações: emita notas separadas.");
+
+            var fin = finalidadeNota is >= 1 and <= 4 ? finalidadeNota : 1;
+            if (devol > 0)
+            {
+                if (fin is 2 or 3)
+                    throw new BadRequestException("CFOP de devolução exige finalidade 4 (devolução), não complementar/ajuste.");
+                fin = 4;
+            }
+            else if (fin == 4)
+                throw new BadRequestException($"Finalidade devolução (4) exige CFOP de devolução (ex.: 5202/6202); CFOP informado: {lista.FirstOrDefault()}.");
+
+            if (fin is 2 or 3 or 4 && qtdReferencias == 0)
+                throw new BadRequestException(fin == 4
+                    ? "Nota de devolução exige a chave de acesso da NF-e de origem (documento referenciado)."
+                    : "Nota complementar/de ajuste exige a chave de acesso da NF-e referenciada.");
+            return fin;
+        }
+
         /// <summary>CFOPs de venda/transferência como contribuinte SUBSTITUTO (ICMS-ST retido na nota: CST 10).</summary>
         private static readonly HashSet<string> CfopsSubstituto = new()
         {

@@ -38,6 +38,9 @@
         public string? Observacao { get; set; }
         public string? ObservacaoAdicional { get; set; }
 
+        /// <summary>Chaves de acesso referenciadas (NFref). null = não altera; lista vazia = remove todas.</summary>
+        public List<string>? ChavesReferenciadas { get; set; }
+
         public List<NotaFiscalItemUpdateDto> Itens { get; set; } = [];
     }
 
