@@ -19,7 +19,7 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
     /// </summary>
     public static class MotorTributario
     {
-        private const string SimplesNote = "IBS/CBS no Simples Nacional: calculado sem CST/cClassTrib (como no legado, base = qtd x preço); confirmar a obrigatoriedade para optantes do Simples em 2026.";
+        private const string SimplesNote = "Simples Nacional: IBS/CBS no documento só a partir de 2027 (Ato Conjunto RFB/CGIBS 4, art. 1º §1º), com as alíquotas efetivas do mês (gTribSN).";
 
         public static NotaFiscalPreviewResponseDto Calcular(EntradaTributacao e)
         {
@@ -257,7 +257,7 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 AdicionarPisCofins(e, it, item, regra, valorItem, vIcms);
 
             // ---- IBS/CBS ----
-            AdicionarIbsCbs(p, item, simples);
+            AdicionarIbsCbs(e, item);
         }
 
         /// <summary>DIFAL só no regime normal, operação interestadual (UF emitente != UF destino, não exterior),
@@ -352,22 +352,60 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             });
         }
 
-        private static void AdicionarIbsCbs(ParametrosTributarios p, NotaFiscalPreviewItemResponseDto item, bool simples)
+        /// <summary>
+        /// IBS/CBS do item (NT 2025.002 e NT 2026.005). CST/cClassTrib pelo CFOP (<see cref="IbsCbsClassificacao"/>).
+        /// Base (regra UB16-10): vProd - vDesc + vFrete + vSeg + vOutro - vICMS - vPIS - vCOFINS - vICMSUFDest - vFCPUFDest
+        /// (o IPI não entra). Regime normal: IBS_UF/IBS_MUN/CBS (gIBSCBS). Simples a partir de 2027: IBS_SN/CBS_SN com a
+        /// alíquota efetiva do mês (gTribSN), que não compõem o total da nota. Sem IBS/CBS: SUFRAMA (ZFM não tratada),
+        /// Simples antes de 2027 e anos sem alíquota definida (a emissão bloqueia no regime normal).
+        /// </summary>
+        private static void AdicionarIbsCbs(EntradaTributacao e, NotaFiscalPreviewItemResponseDto item)
         {
-            // Normal: base = valor total do item. Simples (legado): CST vazio, base qtd x preço, sem cClassTrib.
-            var baseCalc = simples ? item.ValorProduto : item.ValorTotal;
-            var cst = simples ? null : ReformaTributaria.CstIbsCbs;
-            var cls = simples ? null : ReformaTributaria.CClassTribIbsCbs;
+            var p = e.Parametros;
+            var simples = p.Regime == RegimeTributario.Simples;
+            if (e.Destinatario.Suframa) return;
+            if (simples ? p.AnoReferencia < TributacaoDefaults.AnoInicioIbsCbsSimples || p.AliquotasSimples is null
+                        : !p.IbsCbsDefinido)
+                return;
+
+            var cls = IbsCbsClassificacao.Obter(item.Cfop, e.NaturezaVenda);
+
+            decimal Valor(string tipo) => item.Tributos.Where(t => t.TipoTributo == tipo).Sum(t => t.Valor);
+            var difalFcp = item.Tributos.Where(t => t.TipoTributo == "ICMS_DIFAL")
+                .Sum(t => DecimalObs(t.Observacao, "vFCPUFDest"));
+            var baseCalc = cls.Tributa
+                ? Math.Max(0m, R2(item.ValorTotal - Valor("ICMS") - Valor("PIS") - Valor("COFINS") - Valor("ICMS_DIFAL") - difalFcp))
+                : 0m;
 
             void Add(string tipo, decimal aliq) => item.Tributos.Add(new NotaFiscalPreviewTributoDto
             {
-                TipoTributo = tipo, Cst = cst, CClassTrib = cls,
-                BaseCalculo = R2(baseCalc), Aliquota = R4(aliq), Valor = R2(baseCalc * aliq / 100m)
+                TipoTributo = tipo, Cst = cls.Cst, CClassTrib = cls.CClassTrib,
+                BaseCalculo = baseCalc, Aliquota = cls.Tributa ? R4(aliq) : 0m,
+                Valor = cls.Tributa ? R2(baseCalc * aliq / 100m) : 0m,
+                Observacao = simples ? "cAtivSN=" + cls.CAtivSN : null
             });
 
+            if (simples)
+            {
+                Add("IBS_SN", p.AliquotasSimples!.IbsSn);
+                Add("CBS_SN", p.AliquotasSimples!.CbsSn);
+                return;
+            }
             Add("IBS_UF", p.AliquotaIbsUf);
             Add("IBS_MUN", p.AliquotaIbsMun);
             Add("CBS", p.AliquotaCbs);
+        }
+
+        private static decimal DecimalObs(string? obs, string chave)
+        {
+            foreach (var parte in (obs ?? string.Empty).Split(';'))
+            {
+                var kv = parte.Split('=', 2);
+                if (kv.Length == 2 && kv[0].Trim() == chave
+                    && decimal.TryParse(kv[1].Trim(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var v))
+                    return v;
+            }
+            return 0m;
         }
 
         private static void Somar(NotaFiscalPreviewResponseDto r, NotaFiscalPreviewItemResponseDto item)

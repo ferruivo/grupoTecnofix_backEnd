@@ -76,8 +76,11 @@ public class MotorTributarioTests
         Assert.Equal(288.64m, T(r, "COFINS").BaseCalculo);
         Assert.Equal(8.66m, T(r, "COFINS").Valor);
         Assert.Equal("01", T(r, "PIS").Cst);
-        Assert.Equal(0.35m, T(r, "IBS_UF").Valor);
-        Assert.Equal(3.17m, T(r, "CBS").Valor);
+        // Base IBS/CBS (NT 2025.002 UB16-10) = 352 - ICMS 63,36 - PIS 1,88 - COFINS 8,66 = 278,10 (IPI fora).
+        Assert.Equal(278.10m, T(r, "CBS").BaseCalculo);
+        Assert.Equal(0.28m, T(r, "IBS_UF").Valor);
+        Assert.Equal(2.50m, T(r, "CBS").Valor);
+        Assert.Equal("000001", T(r, "CBS").CClassTrib);
         Assert.Equal(369.60m, r.ValorNota);
         Assert.Equal(63.36m, r.ValorIcms);
         Assert.Equal("PRESUMIDO", r.RegimeTributario);
@@ -306,18 +309,16 @@ public class MotorTributarioTests
         var r = Calc(Params(RegimeTributario.Presumido), data: new DateOnly(2027, 1, 1));
 
         Assert.True(r.IbsCbsCompoeTotal);
-        Assert.Equal(369.60m + 0.35m + 3.17m, r.ValorNota);
+        Assert.Equal(369.60m + 0.28m + 2.50m, r.ValorNota);
     }
 
     [Fact]
-    public void Simples_IbsCbs_SemCstEClassTrib_ComAviso()
+    public void Simples_2026_SemIbsCbs_ComAviso()
     {
+        // Simples: IBS/CBS no documento só a partir de 2027 (Ato Conjunto RFB/CGIBS 4, art. 1º §1º).
         var r = Calc(Params(RegimeTributario.Simples));
 
-        var cbs = T(r, "CBS");
-        Assert.Null(cbs.Cst);
-        Assert.Null(cbs.CClassTrib);
-        Assert.Equal(352.00m, cbs.BaseCalculo);
+        Assert.DoesNotContain(r.Itens[0].Tributos, t => t.TipoTributo is "CBS" or "IBS_UF" or "CBS_SN" or "IBS_SN");
         Assert.Contains(r.Avisos, a => a.Contains("IBS/CBS"));
     }
 
@@ -370,14 +371,15 @@ public class MotorTributarioTests
     }
 
     [Fact]
-    public void IbsCbs_AnoSemVigencia_UsaUltimaVigenteComAviso()
+    public void IbsCbs_AnoSemAliquota_NaoReaproveita2026EAvisa()
     {
+        // Antes: reaproveitava 0,1%/0,9% de 2026 (rejeição 1026 em 2027/2028). Agora não calcula e a emissão bloqueia.
         var avisos = new List<string>();
         var p = ParametrosTributarios.Resolver("P", null, null, avisos, 2028);
 
-        Assert.Equal(0.10m, p.AliquotaIbsUf);
-        Assert.Equal(0.90m, p.AliquotaCbs);
-        Assert.Contains("Alíquota IBS/CBS não definida para o ano 2028; usando a de 2026.", avisos);
+        Assert.False(p.IbsCbsDefinido);
+        Assert.Equal(0m, p.AliquotaCbs);
+        Assert.Contains(avisos, a => a.Contains("não definidas para o ano 2028"));
     }
 
     [Fact]

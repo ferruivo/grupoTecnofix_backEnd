@@ -7,6 +7,9 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
 
     public sealed record ExcecaoProdutoInfo(string CodigoProduto, string CstPis, string CstCofins);
 
+    /// <summary>Alíquotas efetivas do Simples Nacional para IBS (pIBSSN) e CBS (pCBSSN) no mês de emissão (%).</summary>
+    public sealed record AliquotasSimplesInfo(decimal IbsSn, decimal CbsSn);
+
     public sealed record MvaInfo(string Uf, string Ncm, decimal Mva, decimal IcmsInterno, decimal IcmsInterestadual);
 
     /// <summary>
@@ -28,6 +31,10 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
         public decimal AliquotaCbs { get; init; } = TributacaoDefaults.Cbs;
         /// <summary>Ano de emissão usado para escolher a vigência de IBS/CBS.</summary>
         public int AnoReferencia { get; init; } = 2026;
+        /// <summary>false = ano sem alíquotas de IBS/CBS definidas (não calcula; emissão do regime normal bloqueada).</summary>
+        public bool IbsCbsDefinido { get; init; } = true;
+        /// <summary>Simples (2027+): alíquotas efetivas de IBS/CBS do mês (apuração do Simples); null = não cadastradas.</summary>
+        public AliquotasSimplesInfo? AliquotasSimples { get; init; }
         public IReadOnlyList<ExcecaoProdutoInfo> Excecoes { get; init; } = Array.Empty<ExcecaoProdutoInfo>();
 
         /// <summary>
@@ -40,7 +47,8 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             decimal? aliquotaCreditoSn,
             IEnumerable<ExcecaoProdutoInfo>? excecoes,
             ICollection<string> avisos,
-            int anoEmissao = 2026)
+            int anoEmissao = 2026,
+            AliquotasSimplesInfo? aliquotasSimples = null)
         {
             var r = (regimeEmpresa ?? string.Empty).Trim().ToUpperInvariant();
             RegimeTributario regime;
@@ -64,9 +72,11 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
             if (regime == RegimeTributario.Simples && (aliquotaCreditoSn ?? 0m) <= 0m)
                 avisos.Add("Alíquota de crédito do Simples (EMPRESA.ALIQUOTA_REC_ICMS) não informada: CSOSN 101 sairá com crédito zero.");
 
-            var (ibs, anoUsado) = TributacaoDefaults.ResolverIbsCbs(anoEmissao);
-            if (anoUsado != anoEmissao)
-                avisos.Add($"Alíquota IBS/CBS não definida para o ano {anoEmissao}; usando a de {anoUsado}.");
+            var ibs = TributacaoDefaults.ObterIbsCbs(anoEmissao);
+            if (ibs is null && regime != RegimeTributario.Simples)
+                avisos.Add($"Alíquotas de IBS/CBS não definidas para o ano {anoEmissao}: IBS/CBS não calculados e a emissão no regime normal será bloqueada.");
+            if (regime == RegimeTributario.Simples && anoEmissao >= TributacaoDefaults.AnoInicioIbsCbsSimples && aliquotasSimples is null)
+                avisos.Add($"Simples Nacional: alíquotas efetivas de IBS/CBS do mês não cadastradas (tributacao/simples-aliquotas); a emissão será bloqueada.");
 
             return new ParametrosTributarios
             {
@@ -75,10 +85,12 @@ namespace GrupoTecnofix_Api.BLL.Tributacao
                 AliquotaCofins = real ? TributacaoDefaults.CofinsReal : TributacaoDefaults.CofinsPresumido,
                 PisCofinsExcluiIcmsBase = TributacaoDefaults.PisCofinsExcluiIcmsBase,
                 AliquotaCreditoSn = aliquotaCreditoSn ?? 0m,
-                AliquotaIbsUf = ibs.IbsUf,
-                AliquotaIbsMun = ibs.IbsMun,
-                AliquotaCbs = ibs.Cbs,
+                AliquotaIbsUf = ibs?.IbsUf ?? 0m,
+                AliquotaIbsMun = ibs?.IbsMun ?? 0m,
+                AliquotaCbs = ibs?.Cbs ?? 0m,
                 AnoReferencia = anoEmissao,
+                IbsCbsDefinido = ibs is not null,
+                AliquotasSimples = aliquotasSimples,
                 Excecoes = excecoes?.ToList() ?? new List<ExcecaoProdutoInfo>()
             };
         }
