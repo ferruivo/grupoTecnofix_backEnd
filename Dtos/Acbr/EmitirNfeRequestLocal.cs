@@ -28,6 +28,17 @@ public class InfNFe
     [JsonPropertyName("infAdic")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InfAdic? InfAdic { get; set; }
+    /// <summary>Exportação (CFOP 7xxx): UF e local de embarque/transposição de fronteira.</summary>
+    [JsonPropertyName("exporta")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Exporta? Exporta { get; set; }
+}
+
+public class Exporta
+{
+    public string UFSaidaPais { get; set; } = string.Empty;
+    public string xLocExporta { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xLocDespacho { get; set; }
 }
 
 public class Ide
@@ -78,6 +89,9 @@ public class Dest
     public string xNome { get; set; } = string.Empty;
     public int indIEDest { get; set; }
     public Endereco enderDest { get; set; } = new();
+    /// <summary>Comprador estrangeiro (pode ir vazio, como nas NF de importação/exportação autorizadas).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? idEstrangeiro { get; set; }
     /// <summary>Inscrição SUFRAMA (obrigatória nas vendas com benefício ZFM/ALC).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ISUF { get; set; }
@@ -91,7 +105,8 @@ public class Endereco
     public string cMun { get; set; } = string.Empty;
     public string xMun { get; set; } = string.Empty;
     public string UF { get; set; } = string.Empty;
-    public string CEP { get; set; } = string.Empty;
+    /// <summary>Omitido no exterior (UF EX).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CEP { get; set; } = string.Empty;
     public string cPais { get; set; } = "1058";
     public string xPais { get; set; } = "BRASIL";
     public string? fone { get; set; }
@@ -135,6 +150,8 @@ public class Prod
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? cBenef { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? xPed { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? nItemPed { get; set; }
+    /// <summary>Importação: declaração de importação (DI/DUIMP) com as adições do item.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<DI>? DI { get; set; }
     /// <summary>Simples Nacional (NT 2026.005): atividade do item — 01 revenda/industrializada; 90 não tributável.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? cAtivSN { get; set; }
 }
@@ -146,6 +163,7 @@ public class Imposto
 {
     public ICMS ICMS { get; set; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IPI? IPI { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public II? II { get; set; }
     public PIS PIS { get; set; } = new();
     public COFINS COFINS { get; set; } = new();
     /// <summary>DIFAL: venda interestadual a consumidor final não contribuinte (EC 87/2015).</summary>
@@ -154,6 +172,39 @@ public class Imposto
     [JsonPropertyName("IBSCBS")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IbsCbsItem? IBSCBS { get; set; }
+}
+
+public class DI
+{
+    public string nDI { get; set; } = string.Empty;
+    public DateOnly dDI { get; set; }
+    public string xLocDesemb { get; set; } = string.Empty;
+    public string UFDesemb { get; set; } = string.Empty;
+    public DateOnly dDesemb { get; set; }
+    public int tpViaTransp { get; set; }
+    /// <summary>AFRMM: obrigatório na via marítima (tpViaTransp = 1).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public decimal? vAFRMM { get; set; }
+    public int tpIntermedio { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CNPJ { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? UFTerceiro { get; set; }
+    public string cExportador { get; set; } = string.Empty;
+    public List<Adi> adi { get; set; } = new();
+}
+
+public class Adi
+{
+    public int nAdicao { get; set; }
+    public int nSeqAdic { get; set; }
+    public string cFabricante { get; set; } = string.Empty;
+}
+
+/// <summary>Imposto de Importação do item.</summary>
+public class II
+{
+    public decimal vBC { get; set; }
+    public decimal vDespAdu { get; set; }
+    public decimal vII { get; set; }
+    public decimal vIOF { get; set; }
 }
 
 public class IPI

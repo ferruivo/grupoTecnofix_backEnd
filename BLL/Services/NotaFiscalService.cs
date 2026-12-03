@@ -1495,6 +1495,16 @@ namespace GrupoTecnofix_Api.BLL.Services
                 if (simples && det.imposto.IBSCBS != null)
                     det.prod.cAtivSN = IbsCbsNfeMapper.AtividadeSimples(it.NotaFiscalItemTributos);
 
+                // Importação (planilha do despachante): vProd = BASE IPI, DI/adi e Imposto de Importação.
+                if (it.Importacao != null)
+                {
+                    det.prod.vProd = Math.Round(it.Importacao.BaseIpi, 2, MidpointRounding.AwayFromZero);
+                    det.prod.vUnCom = det.prod.vUnTrib = Math.Round(det.prod.vProd / det.prod.qCom, 10, MidpointRounding.AwayFromZero);
+                    det.prod.DI = new List<DI> { NfeComercioExteriorRegras.MontarDi(numeroItem, it.Importacao, nota.ComercioExterior) };
+                    det.imposto.II = NfeComercioExteriorRegras.MontarII(it.NotaFiscalItemTributos)
+                        ?? throw new BadRequestException($"Item {numeroItem}: Imposto de Importação não calculado. Recalcule a nota.");
+                }
+
                 req.InfNFe.Det.Add(det);
             }
 
@@ -1503,6 +1513,27 @@ namespace GrupoTecnofix_Api.BLL.Services
                 req.InfNFe.Det.Select(d => d.prod.CFOP), ufEmitente, req.InfNFe.Dest.enderDest.UF);
             req.InfNFe.Ide.tpNF = tpNF;
             req.InfNFe.Ide.idDest = idDest;
+
+            // Exterior: destinatário estrangeiro (EXTERIOR/EX/país); exportação com o grupo exporta; importação
+            // (entrada) não é consumidor final. Itens de importação exigem CFOP 3xxx e vice-versa.
+            if (idDest == 3)
+            {
+                NfeComercioExteriorRegras.AplicarDestinatarioExterior(req.InfNFe.Dest, nota.ComercioExterior);
+                if (tpNF == 1) req.InfNFe.Exporta = NfeComercioExteriorRegras.MontarExporta(nota.ComercioExterior);
+                else req.InfNFe.Ide.indFinal = 0;
+            }
+            var importacao = EhImportacao(nota);
+            if (importacao != (tpNF == 0 && idDest == 3))
+                throw new BadRequestException(importacao
+                    ? "Itens da planilha de importação exigem CFOP de importação (3xxx)."
+                    : "CFOP de importação (3xxx) exige os itens lidos da planilha do despachante.");
+            // Entrada: CST do IPI de entrada (o cadastro do produto guarda o de saída).
+            if (tpNF == 0)
+                foreach (var d in req.InfNFe.Det)
+                {
+                    if (d.imposto.IPI?.IPITrib is { } t) t.CST = NfeComercioExteriorRegras.CstIpiEntrada(t.CST);
+                    if (d.imposto.IPI?.IPINT is { } n) n.CST = NfeComercioExteriorRegras.CstIpiEntrada(n.CST);
+                }
 
             // IBS/CBS: totais somados dos itens, vItem por item e vNFTot = soma dos vItem (= vNF + IBS/CBS a partir de 2027).
             req.InfNFe.Total.IBSCBSTot = IbsCbsNfeMapper.MapearTotais(req.InfNFe.Det);
@@ -1519,6 +1550,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             // Totais de ICMS/PIS/COFINS = soma dos grupos enviados nos itens (a SEFAZ confere item x total).
             NfeImpostoMapper.PreencherTotais(req.InfNFe.Total.ICMSTot, req.InfNFe.Det);
+            req.InfNFe.Total.ICMSTot.vII = Math.Round(req.InfNFe.Det.Sum(d => d.imposto.II?.vII ?? 0m), 2, MidpointRounding.AwayFromZero);
             var vIpiItens = NfeImpostoMapper.SomarIpi(req.InfNFe.Det);
             if (vIpiItens != Math.Round(nota.ValorIpi, 2, MidpointRounding.AwayFromZero))
                 throw new BadRequestException(
