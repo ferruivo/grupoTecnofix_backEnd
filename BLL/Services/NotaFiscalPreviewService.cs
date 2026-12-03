@@ -39,10 +39,25 @@ namespace GrupoTecnofix_Api.BLL.Services
                 avisos.Add("Empresa não cadastrada: aplicado regime Normal/Lucro Presumido com parâmetros padrão.");
 
             var excecoes = await _tribRepo.ListExcecoesAtivasAsync(ct);
+            // Simples a partir de 2027: alíquotas efetivas de IBS/CBS do mês de emissão (NT 2026.005, gTribSN).
+            AliquotasSimplesInfo? aliqSimples = null;
+            if (string.Equals(empresa?.Regime?.Trim(), "S", StringComparison.OrdinalIgnoreCase)
+                && dataEmissao.Year >= Utils.Tributacao.TributacaoDefaults.AnoInicioIbsCbsSimples)
+            {
+                var a = await _tribRepo.GetSimplesAliquotaAsync(dataEmissao.Year, dataEmissao.Month, ct);
+                if (a != null) aliqSimples = new AliquotasSimplesInfo(a.AliquotaIbs, a.AliquotaCbs);
+            }
+            // Regime normal a partir de 2027: alíquotas de IBS/CBS do ano (CBS plena), cadastradas pelo contador.
+            Utils.Tributacao.TributacaoDefaults.AliquotasIbsCbs? aliqIbsCbs = null;
+            if (!string.Equals(empresa?.Regime?.Trim(), "S", StringComparison.OrdinalIgnoreCase) && dataEmissao.Year > 2026)
+            {
+                var a = await _tribRepo.GetIbsCbsAliquotaAsync(dataEmissao.Year, ct);
+                if (a != null) aliqIbsCbs = new(a.AliquotaIbsUf, a.AliquotaIbsMun, a.AliquotaCbs);
+            }
             var parametros = ParametrosTributarios.Resolver(
                 empresa?.Regime, empresa?.AliquotaRecIcms,
                 excecoes.Select(x => new ExcecaoProdutoInfo(x.CodigoProduto, x.CstPis, x.CstCofins)),
-                avisos, dataEmissao.Year);
+                avisos, dataEmissao.Year, aliqSimples, aliqIbsCbs);
 
             var produtos = (await _tribRepo.GetProdutosAsync(dto.Itens.Select(i => i.IdProduto), ct))
                 .ToDictionary(p => p.IdProduto);
@@ -70,7 +85,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                     ValorSeguro = i.ValorSeguro,
                     ValorOutrasDespesas = i.ValorOutrasDespesas,
                     PercentualIcms = i.PercentualIcms,
-                    PercentualIpi = i.PercentualIpi
+                    PercentualIpi = i.PercentualIpi,
+                    Importacao = i.Importacao
                 });
             }
 
@@ -82,14 +98,24 @@ namespace GrupoTecnofix_Api.BLL.Services
                 Documento = destInfo.Documento,
                 Uf = destInfo.Uf,
                 Suframa = destInfo.Suframa,
+                CodigoMunicipioIbge = destInfo.CodigoMunicipioIbge,
                 IpiBaseIcms = destInfo.IpiBaseIcms,
-                CalculaSt = destInfo.CalculaSt
+                CalculaSt = destInfo.CalculaSt,
+                IndIeDest = destInfo.IndIeDest
             };
 
             var mvas = destinatario.CalculaSt
                 ? (await _tribRepo.ListMvaAtivasAsync(destinatario.Uf, ct))
                     .Select(m => new MvaInfo(m.Uf, m.Ncm, m.Mva, m.IcmsInterno, m.IcmsInterestadual)).ToList()
                 : new List<MvaInfo>();
+
+            // DIFAL: parâmetros da UF de destino (só quando o destinatário é não contribuinte).
+            DifalUfInfo? difal = null;
+            if (destinatario.IndIeDest == 9 && !string.IsNullOrWhiteSpace(destinatario.Uf))
+            {
+                var d = (await _tribRepo.ListDifalUfAtivasAsync(destinatario.Uf.Trim().ToUpperInvariant(), ct)).FirstOrDefault();
+                if (d != null) difal = new DifalUfInfo(d.Uf, d.AliquotaInterna, d.AliquotaFcp, d.BaseDupla);
+            }
 
             return MotorTributario.Calcular(new EntradaTributacao
             {
@@ -98,6 +124,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                 IdNaturezaOperacao = dto.IdNaturezaOperacao,
                 NaturezaVenda = string.Equals(natureza.Venda?.Trim(), "S", StringComparison.OrdinalIgnoreCase),
                 Destinatario = destinatario,
+                UfEmitente = empresa?.Uf,
+                Difal = difal,
                 Mvas = mvas,
                 ValorFrete = dto.ValorFrete,
                 ValorSeguro = dto.ValorSeguro,

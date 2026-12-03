@@ -38,6 +38,12 @@
         public string? Observacao { get; set; }
         public string? ObservacaoAdicional { get; set; }
 
+        /// <summary>Chaves de acesso referenciadas (NFref). null = não altera; lista vazia = remove todas.</summary>
+        public List<string>? ChavesReferenciadas { get; set; }
+
+        /// <summary>Comércio exterior (exportação 7xxx / importação 3xxx). null = não altera.</summary>
+        public NotaFiscalComercioExteriorDto? ComercioExterior { get; set; }
+
         public List<NotaFiscalItemUpdateDto> Itens { get; set; } = [];
     }
 
@@ -77,5 +83,8 @@
         public decimal ValorTotal { get; set; }
 
         public List<NotaFiscalItemTributoCreateDto> Tributos { get; set; } = [];
+
+        /// <summary>Valores de importação do item (planilha do despachante).</summary>
+        public NotaFiscalItemImportacaoDto? Importacao { get; set; }
     }
 }

@@ -37,6 +37,12 @@
         public string? Observacao { get; set; }
         public string? ObservacaoAdicional { get; set; }
 
+        /// <summary>Chaves de acesso referenciadas (NFref): devolução, retorno, complementar/ajuste.</summary>
+        public List<string>? ChavesReferenciadas { get; set; }
+
+        /// <summary>Comércio exterior (exportação 7xxx / importação 3xxx). null = não altera.</summary>
+        public NotaFiscalComercioExteriorDto? ComercioExterior { get; set; }
+
         public string UsuarioEmissao { get; set; } = string.Empty;
 
         public List<NotaFiscalItemCreateDto> Itens { get; set; } = [];
@@ -85,5 +91,8 @@
         public int? IdConsumo { get; set; }
 
         public List<NotaFiscalItemTributoCreateDto> Tributos { get; set; } = [];
+
+        /// <summary>Valores de importação do item (planilha do despachante).</summary>
+        public NotaFiscalItemImportacaoDto? Importacao { get; set; }
     }
 }

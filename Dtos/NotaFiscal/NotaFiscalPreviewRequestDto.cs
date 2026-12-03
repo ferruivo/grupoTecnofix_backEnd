@@ -42,5 +42,8 @@
         public decimal PercentualIpi { get; set; }
 
         public string? Cfop { get; set; }
+
+        /// <summary>Importação: valores da planilha do despachante (usados sem recálculo).</summary>
+        public NotaFiscalItemImportacaoDto? Importacao { get; set; }
     }
 }

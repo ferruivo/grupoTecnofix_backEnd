@@ -38,6 +38,42 @@ namespace GrupoTecnofix_Api.Dtos.Tributacao
         public bool Ativo { get; set; } = true;
     }
 
+    /// <summary>GET/PUT /api/tributacao/difal-uf: parâmetros de DIFAL por UF de destino.</summary>
+    public class TributacaoDifalUfDto
+    {
+        public string Uf { get; set; } = string.Empty;
+        /// <summary>Alíquota interna da UF de destino, sem FCP (%).</summary>
+        public decimal AliquotaInterna { get; set; }
+        /// <summary>FCP da UF de destino (%), 0 se não houver.</summary>
+        public decimal AliquotaFcp { get; set; }
+        /// <summary>true = UF adota base dupla ("por dentro").</summary>
+        public bool BaseDupla { get; set; }
+        public bool Ativo { get; set; } = true;
+    }
+
+    /// <summary>
+    /// GET/PUT /api/tributacao/ibscbs-aliquotas: alíquotas de IBS/CBS do regime normal por ano (pIBSUF, pIBSMun, pCBS).
+    /// 2027-2028: IBS 0,05% + 0,05% (LC 214 art. 344); CBS = alíquota de referência publicada para o ano.
+    /// </summary>
+    public class TributacaoIbsCbsAliquotaDto
+    {
+        public int Ano { get; set; }
+        public decimal AliquotaIbsUf { get; set; }
+        public decimal AliquotaIbsMun { get; set; }
+        public decimal AliquotaCbs { get; set; }
+    }
+
+    /// <summary>GET/PUT /api/tributacao/simples-aliquotas: alíquotas efetivas do Simples (IBS/CBS) por mês, a partir de 2027.</summary>
+    public class TributacaoSimplesAliquotaDto
+    {
+        public int Ano { get; set; }
+        public int Mes { get; set; }
+        /// <summary>pIBSSN (%).</summary>
+        public decimal AliquotaIbs { get; set; }
+        /// <summary>pCBSSN (%).</summary>
+        public decimal AliquotaCbs { get; set; }
+    }
+
     public class ClienteStDto
     {
         public int IdCliente { get; set; }
@@ -52,11 +88,12 @@ namespace GrupoTecnofix_Api.Dtos.Tributacao
     }
 
     // ---- Leitura para o motor (projeções, sem entidades EF) ----
-    public record EmpresaTributacaoInfo(int IdEmpresa, string? Regime, decimal? AliquotaRecIcms);
+    public record EmpresaTributacaoInfo(int IdEmpresa, string? Regime, decimal? AliquotaRecIcms, string? Uf = null);
 
     public record ClienteStInfo(int IdCliente, string Nome);
 
     public record ProdutoTributacaoInfo(int IdProduto, string Codigo, string Descricao, string Ncm, string CstIcms, string CstIpi);
 
-    public record DestinatarioTributacaoInfo(string? Documento, string? Uf, bool Suframa, bool IpiBaseIcms, bool CalculaSt);
+    /// <param name="IndIeDest">1 contribuinte, 2 isento, 9 não contribuinte (NfeCabecalhoRegras.IndIeDest).</param>
+    public record DestinatarioTributacaoInfo(string? Documento, string? Uf, bool Suframa, bool IpiBaseIcms, bool CalculaSt, int IndIeDest = 1, int? CodigoMunicipioIbge = null);
 }

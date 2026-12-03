@@ -12,6 +12,8 @@ public partial class AppDbContext
     {
         ConfigurarTributacao(modelBuilder); // AppDbContext.Tributacao.cs
         ConfigurarFinanceiro(modelBuilder); // AppDbContext.Financeiro.cs
+        ConfigurarNotaFiscalReferencia(modelBuilder); // AppDbContext.NotaFiscalReferencia.cs
+        ConfigurarComercioExterior(modelBuilder); // AppDbContext.ComercioExterior.cs
 
         modelBuilder.Entity<ConsumoloteEtiqueta>(entity =>
         {

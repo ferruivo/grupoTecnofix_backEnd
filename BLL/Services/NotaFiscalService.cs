@@ -253,6 +253,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             CancellationToken ct)
         {
             var nota = _mapper.Map<NotaFiscal>(dto);
+            if (dto.ChavesReferenciadas != null) AplicarReferencias(nota, dto.ChavesReferenciadas);
 
             nota.Status = string.IsNullOrWhiteSpace(nota.Status)
                 ? "DIGITADA"
@@ -316,6 +317,22 @@ namespace GrupoTecnofix_Api.BLL.Services
         /// Aplica o DTO sobre a nota rastreada: cabeçalho só sobrescreve quando informado; itens por
         /// IdNotaFiscalItem (atualiza / adiciona / remove ausentes), sem Clear() em coleção rastreada com FK obrigatória.
         /// </summary>
+        /// <summary>
+        /// Substitui as chaves referenciadas (NFref) da nota pelas informadas (normalizadas e validadas).
+        /// Relação obrigatória com cascade: removidas da coleção são excluídas pelo EF (órfãs).
+        /// </summary>
+        internal static void AplicarReferencias(NotaFiscal nota, IEnumerable<string?> chaves)
+        {
+            var novas = NfeCabecalhoRegras.NormalizarChaves(chaves);
+            if (nota.ChaveAcesso != null && novas.Contains(nota.ChaveAcesso.Trim().ToUpperInvariant()))
+                throw new BadRequestException("A nota não pode referenciar a própria chave de acesso.");
+            nota.NotaFiscalReferencias ??= new List<NotaFiscalReferencia>();
+            foreach (var r in nota.NotaFiscalReferencias.Where(r => !novas.Contains(r.ChaveAcesso)).ToList())
+                nota.NotaFiscalReferencias.Remove(r);
+            foreach (var c in novas.Where(c => nota.NotaFiscalReferencias.All(r => r.ChaveAcesso != c)))
+                nota.NotaFiscalReferencias.Add(new NotaFiscalReferencia { ChaveAcesso = c });
+        }
+
         internal void AplicarUpdate(NotaFiscal nota, NotaFiscalUpdateDto dto)
         {
             static string? Txt(string? v) => string.IsNullOrWhiteSpace(v) ? null : v;
@@ -327,6 +344,12 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             if (Txt(dto.TipoMovimento) is { } tm) nota.TipoMovimento = tm;
             if (dto.Finalidade.HasValue) nota.Finalidade = dto.Finalidade.Value;
+            if (dto.ChavesReferenciadas != null) AplicarReferencias(nota, dto.ChavesReferenciadas);
+            if (dto.ComercioExterior != null)
+            {
+                if (nota.ComercioExterior == null) nota.ComercioExterior = _mapper.Map<NotaFiscalComercioExterior>(dto.ComercioExterior);
+                else _mapper.Map(dto.ComercioExterior, nota.ComercioExterior);
+            }
             if (Txt(dto.TipoOperacao) is { } top) nota.TipoOperacao = top;
             if (dto.DataEmissao.HasValue && dto.DataEmissao.Value != default) nota.DataEmissao = dto.DataEmissao.Value;
             if (dto.DataSaidaEntrada.HasValue) nota.DataSaidaEntrada = dto.DataSaidaEntrada;
@@ -382,6 +405,11 @@ namespace GrupoTecnofix_Api.BLL.Services
                 if (d.PedidoCliente != null) item.PedidoCliente = Txt(d.PedidoCliente);
                 if (d.ItemPedidoCliente != null) item.ItemPedidoCliente = Txt(d.ItemPedidoCliente);
                 if (d.IdConsumo.HasValue) item.IdConsumo = d.IdConsumo;
+                if (d.Importacao != null)
+                {
+                    if (item.Importacao == null) item.Importacao = _mapper.Map<NotaFiscalItemImportacao>(d.Importacao);
+                    else _mapper.Map(d.Importacao, item.Importacao);
+                }
 
                 item.Quantidade = d.Quantidade;
                 item.PrecoUnitario = d.PrecoUnitario;
@@ -466,7 +494,8 @@ namespace GrupoTecnofix_Api.BLL.Services
                     ValorOutrasDespesas = i.ValorOutrasDespesas,
                     PercentualIcms = i.PercentualIcms != 0 ? i.PercentualIcms : Aliq(i, "ICMS"),
                     PercentualIpi = i.PercentualIpi != 0 ? i.PercentualIpi : Aliq(i, "IPI"),
-                    Cfop = i.Cfop
+                    Cfop = i.Cfop,
+                    Importacao = i.Importacao == null ? null : _mapper.Map<NotaFiscalItemImportacaoDto>(i.Importacao)
                 }).ToList()
             };
 
@@ -648,8 +677,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             // Precisa coincidir com ValorNota (base do contas a receber) - ValorNota nao e sobrescrito.
             var vNF = CalcularVNfTransmitida(nota, previewMotor?.ValorDesoneracaoIcms ?? 0m);
             var valorReforma = CalcularValorReforma(nota, dataTransmitida);
-            ValidarReformaSuportada(previewMotor?.RegimeTributario, previewMotor?.Suframa ?? false,
-                previewMotor?.ValorDesoneracaoIcms ?? 0m, valorReforma);
+            ValidarReformaSuportada(previewMotor?.RegimeTributario, dataTransmitida, nota.NotaFiscalItems);
             ValidarTotalTransmitido(nota, vNF, dataTransmitida);
             // vNFTot (reforma) = vNF + IBS/CBS; coincide com ValorNota (validado acima). 0 antes de 2027 / sem IBS-CBS.
 
@@ -1064,16 +1092,78 @@ namespace GrupoTecnofix_Api.BLL.Services
             }
         }
 
-        public Task<NotaFiscalImportacaoPreviewDto> ImportarItensPreviewAsync(
+        /// <summary>
+        /// Lê a planilha de importação do despachante (layout do leitor legado) e devolve os itens da nota de importação
+        /// (CFOP da natureza escolhida na tela, ex.: 3102) com os valores da DI, sem recalcular. O produto é localizado
+        /// pelo código da planilha sem pontos (006022240100 => 00.602.224.01.00).
+        /// </summary>
+        public async Task<NotaFiscalImportacaoPreviewDto> ImportarItensPreviewAsync(
             IFormFile arquivo,
             CancellationToken ct)
         {
-            var result = new NotaFiscalImportacaoPreviewDto();
+            if (arquivo is null || arquivo.Length == 0)
+                throw new BadRequestException("Envie a planilha de importação (.xlsx).");
 
-            // Aqui depois entra a leitura real do Excel.
-            // Por enquanto retorna estrutura pronta para o front integrar.
+            await using var stream = arquivo.OpenReadStream();
+            var (linhas, erros) = BLL.Importacao.PlanilhaImportacaoLeitor.Ler(stream);
+            var result = new NotaFiscalImportacaoPreviewDto { Erros = erros };
+            if (linhas.Count == 0) return result;
 
-            return Task.FromResult(result);
+            static string Chave(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            var produtos = (await _repo.ListProdutosPorCodigosAsync(linhas.Select(l => Chave(l.CodigoProduto)), ct))
+                .GroupBy(p => Chave(p.Codigo)).ToDictionary(g => g.Key, g => g.ToList());
+
+            var seq = 0;
+            foreach (var l in linhas)
+            {
+                if (!produtos.TryGetValue(Chave(l.CodigoProduto), out var achados) || achados.Count == 0)
+                {
+                    result.Erros.Add(new NotaFiscalImportacaoErroDto { Linha = l.Linha, Mensagem = $"Produto {l.CodigoProduto} não cadastrado." });
+                    continue;
+                }
+                if (achados.Count > 1)
+                {
+                    result.Erros.Add(new NotaFiscalImportacaoErroDto { Linha = l.Linha, Mensagem = $"Código {l.CodigoProduto} corresponde a mais de um produto." });
+                    continue;
+                }
+                var p = achados[0];
+                var v = l.Valores;
+                result.ItensValidos.Add(new NotaFiscalItemCreateDto
+                {
+                    Item = ++seq,
+                    IdProduto = p.IdProduto,
+                    CodigoProduto = p.Codigo,
+                    DescricaoProduto = p.Descricao,
+                    Ncm = l.Ncm.Length == 8 ? l.Ncm : p.Ncm,
+                    Unidade = p.Unidade,
+                    Quantidade = l.Quantidade,
+                    // vProd da importação = BASE IPI (aduaneiro + II); o preço só exibe (a emissão usa o valor da planilha).
+                    PrecoUnitario = Math.Round(v.BaseIpi / l.Quantidade, 5, MidpointRounding.AwayFromZero),
+                    ValorProduto = v.BaseIpi,
+                    ValorFrete = v.Frete,
+                    ValorSeguro = v.Seguro,
+                    ValorTotal = v.BaseIpi + v.Frete + v.Seguro,
+                    PercentualIpi = v.PercentualIpi,
+                    PercentualIcms = v.PercentualIcms,
+                    Importacao = v
+                });
+            }
+
+            var itens = result.ItensValidos.Select(i => i.Importacao!).ToList();
+            result.Resumo = new NotaFiscalImportacaoResumoDto
+            {
+                NumerosDi = itens.Select(i => i.NumeroDi).Distinct().ToList(),
+                PesoBruto = itens.Sum(i => i.PesoBruto),
+                PesoLiquido = itens.Sum(i => i.PesoLiquido),
+                ValorFrete = itens.Sum(i => i.Frete),
+                ValorSeguro = itens.Sum(i => i.Seguro),
+                ValorProdutos = itens.Sum(i => i.BaseIpi),
+                ValorIpi = itens.Sum(i => i.ValorIpi),
+                BaseIcms = itens.Sum(i => i.BaseIcms),
+                ValorIcms = itens.Sum(i => i.ValorIcms),
+                ValorNota = itens.Sum(i => i.BaseIcms)
+            };
+            return result;
         }
 
         /// <summary>
@@ -1082,18 +1172,8 @@ namespace GrupoTecnofix_Api.BLL.Services
         /// </summary>
         internal static int ResolverIndIeDest(string? inscricaoEstadual, out string? ieEnvio)
         {
-            ieEnvio = null;
-            var ie = (inscricaoEstadual ?? string.Empty).Trim();
-
-            if (ie.Equals("ISENTO", StringComparison.OrdinalIgnoreCase))
-                return 2;
-
-            var digitos = Regex.Replace(ie, "\\D", string.Empty);
-            if (digitos.Length == 0)
-                return 9;
-
-            ieEnvio = digitos;
-            return 1;
+            // Fonte única (também usada pelo motor para decidir o DIFAL).
+            return NfeCabecalhoRegras.IndIeDest(false, inscricaoEstadual, out ieEnvio);
         }
 
         /// <summary>
@@ -1127,32 +1207,74 @@ namespace GrupoTecnofix_Api.BLL.Services
                     $"A data de emissão da NF ({dataEmissaoNf:dd/MM/yyyy}) e a data transmitida ({dataTransmitida:dd/MM/yyyy}) ficam em regimes diferentes da reforma tributária; ajuste a data da NF.");
         }
 
-        /// <summary>Casos da reforma ainda nao suportados na emissao (bloqueiam so quando ha IBS/CBS a informar).</summary>
-        internal static void ValidarReformaSuportada(string? regimeTributario, bool suframa, decimal vICMSDeson, decimal valorReforma)
+        /// <summary>
+        /// Reforma a partir de 2027 (pela data transmitida):
+        ///  - Importação (planilha do despachante): bloqueada — a NF-e de importação passa a exigir IBS/CBS-importação
+        ///    e o PIS/COFINS-importação deixa de existir; o layout da planilha não traz esses valores;
+        ///  - Simples: exige IBS/CBS do Simples calculado em todos os itens (alíquotas efetivas do mês cadastradas);
+        ///  - Regime normal: exige IBS/CBS (CBS plena) calculado em todos os itens (alíquotas do ano cadastradas) e
+        ///    PIS/COFINS sem valor (extintos).
+        /// Antes de 2027 não bloqueia (regime normal informa IBS/CBS de teste; Simples não informa).
+        /// </summary>
+        internal static void ValidarReformaSuportada(string? regimeTributario, DateOnly dataTransmitida, IEnumerable<NotaFiscalItem> itens)
         {
-            if (valorReforma == 0m) return;
+            if (!ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida)) return;
+            var lista = itens.ToList();
+            if (lista.Count > 0 && lista.All(i => i.Importacao != null))
+                throw new BadRequestException(
+                    "Importação a partir de 2027 ainda não suportada: a NF-e de importação passa a exigir IBS/CBS-importação " +
+                    "(e o PIS/COFINS-importação deixa de existir), valores que a planilha do despachante atual não traz.");
+            static bool Tem(NotaFiscalItem i, string tipo) => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
+                .Any(t => string.Equals(t.TipoTributo?.Trim(), tipo, StringComparison.OrdinalIgnoreCase));
+            itens = lista;
             if (string.Equals(regimeTributario?.Trim(), "SIMPLES", StringComparison.OrdinalIgnoreCase))
-                throw new BadRequestException("Simples Nacional sob a reforma ainda não suportado: confirmar regra com o contador.");
-            if (suframa || vICMSDeson > 0m)
-                throw new BadRequestException("NF com desoneração SUFRAMA/ZFM e IBS/CBS ainda não suportada na emissão (tratamento gALCZFMCBS não suportado).");
+            {
+                var semIbsCbs = itens.Where(i => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
+                        .All(t => !string.Equals(t.TipoTributo?.Trim(), "CBS_SN", StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                if (semIbsCbs.Count > 0)
+                    throw new BadRequestException(
+                        "Simples Nacional a partir de 2027: cadastre as alíquotas efetivas de IBS/CBS do mês de emissão " +
+                        "(PUT /api/tributacao/simples-aliquotas) e recalcule a nota.");
+                return;
+            }
+            if (lista.Any(i => !Tem(i, "CBS")))
+                throw new BadRequestException(
+                    $"Regime normal a partir de 2027: cadastre as alíquotas de IBS/CBS de {dataTransmitida.Year} " +
+                    "(PUT /api/tributacao/ibscbs-aliquotas) e recalcule a nota.");
+            var comPisCofins = lista.FirstOrDefault(i => (i.NotaFiscalItemTributos ?? new List<NotaFiscalItemTributo>())
+                .Any(t => (string.Equals(t.TipoTributo?.Trim(), "PIS", StringComparison.OrdinalIgnoreCase)
+                           || string.Equals(t.TipoTributo?.Trim(), "COFINS", StringComparison.OrdinalIgnoreCase)) && t.Valor != 0m));
+            if (comPisCofins != null)
+                throw new BadRequestException(
+                    $"Item {comPisCofins.Item}: PIS/COFINS com valor em nota de {dataTransmitida.Year} (extintos a partir de 2027). Recalcule a nota.");
         }
 
-        /// <summary>vNF transmitido: formula atual (sem ST/II/IBS-CBS) menos o vICMSDeson (SUFRAMA).</summary>
+        /// <summary>
+        /// vNF transmitido (regra SEFAZ W16): produtos - desconto + frete + seguro + outras + IPI + ICMS-ST,
+        /// menos o vICMSDeson (SUFRAMA). Sem II (importação ainda não suportada) e sem IBS/CBS (vão no vNFTot).
+        /// </summary>
         internal static decimal CalcularVNfTransmitida(NotaFiscal nota, decimal vICMSDeson)
-            => ReformaTributaria.DeduzirDesoneracaoIcms(
-                Math.Round((nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias) - nota.ValorDesconto, 2),
+            => EhImportacao(nota)
+                ? Math.Round(nota.NotaFiscalItems.Sum(i => i.Importacao!.BaseIcms), 2, MidpointRounding.AwayFromZero)
+                : ReformaTributaria.DeduzirDesoneracaoIcms(
+                Math.Round((nota.ValorProdutos + nota.ValorIpi + nota.ValorFrete + nota.ValorSeguro + nota.ValorDespesasAcessorias + nota.ValorIcmsSt) - nota.ValorDesconto, 2),
                 vICMSDeson);
 
+        /// <summary>Nota de importação: todos os itens com valores da planilha (vNF = Σ base do ICMS, como o legado).</summary>
+        internal static bool EhImportacao(NotaFiscal nota)
+            => nota.NotaFiscalItems.Count > 0 && nota.NotaFiscalItems.All(i => i.Importacao != null);
+
         /// <summary>
-        /// ValorNota (base do receber) inclui ST/II/IBS-CBS; o vNF transmitido nao. Se divergirem, bloqueia ANTES da SEFAZ
-        /// para nao transmitir cobranca/pagamento diferente do que sera cobrado.
+        /// ValorNota (base do receber) tem de ser igual ao vNF transmitido (+ IBS/CBS a partir de 2027). Se divergirem
+        /// (ex.: II de importação, ainda não suportado), bloqueia ANTES da SEFAZ para nao transmitir cobranca diferente.
         /// </summary>
         internal static void ValidarTotalTransmitido(NotaFiscal nota, decimal vNF) => ValidarTotalTransmitido(nota, vNF, nota.DataEmissao);
 
         internal static void ValidarTotalTransmitido(NotaFiscal nota, decimal vNF, DateOnly dataTransmitida)
         {
             // Reforma (>= 2027-01-01): a UNICA diferenca permitida entre ValorNota e o vNF (mundo ICMS) sao os valores
-            // IBS/CBS (vNFTot = vNF + reforma, enviado no XML). ST/II continuam bloqueando (vST/vII nao sao transmitidos).
+            // IBS/CBS (vNFTot = vNF + reforma, enviado no XML). A ST ja esta no vNF; II continua bloqueando (vII nao transmitido).
             // Imposto Seletivo: o motor nao o gera e nao ha grupo IS por item no request -> bloqueia se > 0.
             if (ReformaTributaria.IbsCbsCompoeTotal(dataTransmitida) && nota.ValorIs != 0m)
                 throw new BadRequestException("Imposto Seletivo (IS) ainda não suportado na emissão.");
@@ -1162,7 +1284,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             {
                 var pt = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
                 throw new BadRequestException(
-                    $"NF com ST/II/IBS-CBS no total ainda não suportada na emissão: o vNF mais IBS/CBS ({totalEsperado.ToString("N2", pt)}) difere do valor da nota ({valorNota.ToString("N2", pt)}).");
+                    $"O valor da nota ({valorNota.ToString("N2", pt)}) difere do que será transmitido: o vNF mais IBS/CBS ({totalEsperado.ToString("N2", pt)}). Recalcule a nota; importação (II) ainda não é suportada na emissão.");
             }
         }
 
@@ -1227,7 +1349,14 @@ namespace GrupoTecnofix_Api.BLL.Services
             // tpNF/idDest: definidos pelos CFOPs dos itens + UF do destinatário (ver final do método).
             req.InfNFe.Ide.tpEmis = 1;
             req.InfNFe.Ide.tpAmb = req.Ambiente.Equals("producao", StringComparison.OrdinalIgnoreCase) ? 1 : 2;
-            req.InfNFe.Ide.finNFe = (int)(nota.Finalidade == 0 ? 1 : nota.Finalidade);
+            // Finalidade pelo CFOP (devolução => 4) + documentos referenciados (obrigatórios em 2/3/4). A nota guarda o
+            // finNFe efetivo (a cobrança/tPag usa nota.Finalidade logo abaixo).
+            var referencias = (nota.NotaFiscalReferencias ?? new List<NotaFiscalReferencia>()).Select(r => r.ChaveAcesso).ToList();
+            nota.Finalidade = NfeCabecalhoRegras.Finalidade(
+                (int)nota.Finalidade, nota.NotaFiscalItems.Select(i => i.Cfop), referencias.Count);
+            req.InfNFe.Ide.finNFe = (int)nota.Finalidade;
+            if (referencias.Count > 0)
+                req.InfNFe.Ide.NFref = referencias.Select(c => new NFref { refNFe = c }).ToList();
             
             req.InfNFe.Ide.indPres = 0;
             req.InfNFe.Ide.procEmi = 0;
@@ -1252,11 +1381,6 @@ namespace GrupoTecnofix_Api.BLL.Services
             // Reforma: vPag/fat/dup/parcelas (e o receber, via ValorNota) usam vNFTot = vNF + reforma; ICMSTot.vNF continua o vNF.
             // (UNVERIFIED: a doc/swagger nao diz se a soma de detPag/cobr e conferida contra vNF ou vNFTot; ver task-10c-report.)
             var vNFTot = Math.Round(vNF + valorReforma, 2, MidpointRounding.AwayFromZero);
-            if (valorReforma != 0m)
-            {
-                req.InfNFe.Total.vNFTot = vNFTot;
-                req.InfNFe.Total.IBSCBSTot = IbsCbsNfeMapper.MapearTotais(nota);
-            }
             var cobranca = await _cobrancaNfe.MontarAsync(nota, vNFTot, vICMSDeson, suframa, ct);
             req.InfNFe.Pag = cobranca.Pag;
             req.InfNFe.Cobr = cobranca.Cobr;
@@ -1350,6 +1474,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
                 // Impostos: exatamente o que o motor calculou e gravou, no grupo da ACBr correspondente ao CST/CSOSN.
                 var impostoItem = NfeImpostoMapper.Mapear(numeroItem, it.NotaFiscalItemTributos, simples);
+                NfeCabecalhoRegras.ValidarCfopSt(numeroItem, it.Cfop, impostoItem.Imposto.ICMS.ICMS10 != null);
 
                 var det = new Det
                 {
@@ -1381,9 +1506,21 @@ namespace GrupoTecnofix_Api.BLL.Services
                     imposto = impostoItem.Imposto
                 };
 
-                // Reforma (IBS/CBS): mapeia o que o motor gravou (sem recalcular); so >= 2027 e com valor > 0.
-                if (valorReforma != 0m)
-                    det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(it.NotaFiscalItemTributos);
+                // Reforma (IBS/CBS): mapeia o que o motor gravou (sem recalcular). Regime normal desde 2026 (dever
+                // documental desde 03/08/2026, Ato Conjunto RFB/CGIBS 4); Simples a partir de 2027 (gTribSN + cAtivSN).
+                det.imposto.IBSCBS = IbsCbsNfeMapper.MapearItem(it.NotaFiscalItemTributos);
+                if (simples && det.imposto.IBSCBS != null)
+                    det.prod.cAtivSN = IbsCbsNfeMapper.AtividadeSimples(it.NotaFiscalItemTributos);
+
+                // Importação (planilha do despachante): vProd = BASE IPI, DI/adi e Imposto de Importação.
+                if (it.Importacao != null)
+                {
+                    det.prod.vProd = Math.Round(it.Importacao.BaseIpi, 2, MidpointRounding.AwayFromZero);
+                    det.prod.vUnCom = det.prod.vUnTrib = Math.Round(det.prod.vProd / det.prod.qCom, 10, MidpointRounding.AwayFromZero);
+                    det.prod.DI = new List<DI> { NfeComercioExteriorRegras.MontarDi(numeroItem, it.Importacao, nota.ComercioExterior) };
+                    det.imposto.II = NfeComercioExteriorRegras.MontarII(it.NotaFiscalItemTributos)
+                        ?? throw new BadRequestException($"Item {numeroItem}: Imposto de Importação não calculado. Recalcule a nota.");
+                }
 
                 req.InfNFe.Det.Add(det);
             }
@@ -1394,14 +1531,54 @@ namespace GrupoTecnofix_Api.BLL.Services
             req.InfNFe.Ide.tpNF = tpNF;
             req.InfNFe.Ide.idDest = idDest;
 
+            // Exterior: destinatário estrangeiro (EXTERIOR/EX/país); exportação com o grupo exporta; importação
+            // (entrada) não é consumidor final. Itens de importação exigem CFOP 3xxx e vice-versa.
+            if (idDest == 3)
+            {
+                NfeComercioExteriorRegras.AplicarDestinatarioExterior(req.InfNFe.Dest, nota.ComercioExterior);
+                if (tpNF == 1) req.InfNFe.Exporta = NfeComercioExteriorRegras.MontarExporta(nota.ComercioExterior);
+                else req.InfNFe.Ide.indFinal = 0;
+            }
+            var importacao = EhImportacao(nota);
+            if (importacao != (tpNF == 0 && idDest == 3))
+                throw new BadRequestException(importacao
+                    ? "Itens da planilha de importação exigem CFOP de importação (3xxx)."
+                    : "CFOP de importação (3xxx) exige os itens lidos da planilha do despachante.");
+            // Entrada: CST do IPI de entrada (o cadastro do produto guarda o de saída).
+            if (tpNF == 0)
+                foreach (var d in req.InfNFe.Det)
+                {
+                    if (d.imposto.IPI?.IPITrib is { } t) t.CST = NfeComercioExteriorRegras.CstIpiEntrada(t.CST);
+                    if (d.imposto.IPI?.IPINT is { } n) n.CST = NfeComercioExteriorRegras.CstIpiEntrada(n.CST);
+                }
+
+            // IBS/CBS: totais somados dos itens, vItem por item e vNFTot = soma dos vItem (= vNF + IBS/CBS a partir de 2027).
+            req.InfNFe.Total.IBSCBSTot = IbsCbsNfeMapper.MapearTotais(req.InfNFe.Det);
+            if (req.InfNFe.Total.IBSCBSTot != null)
+            {
+                var compoe = ReformaTributaria.IbsCbsCompoeTotal(DateOnly.FromDateTime(dhEmi.DateTime));
+                foreach (var d in req.InfNFe.Det) d.vItem = IbsCbsNfeMapper.ValorItem(d, compoe);
+                var somaItens = req.InfNFe.Det.Sum(d => d.vItem ?? 0m);
+                if (somaItens != vNFTot)
+                    throw new BadRequestException(
+                        $"Soma dos valores dos itens ({somaItens:N2}) difere do total da nota com IBS/CBS ({vNFTot:N2}). Recalcule a nota antes de emitir.");
+                req.InfNFe.Total.vNFTot = vNFTot;
+            }
+
             // Totais de ICMS/PIS/COFINS = soma dos grupos enviados nos itens (a SEFAZ confere item x total).
             NfeImpostoMapper.PreencherTotais(req.InfNFe.Total.ICMSTot, req.InfNFe.Det);
+            req.InfNFe.Total.ICMSTot.vII = Math.Round(req.InfNFe.Det.Sum(d => d.imposto.II?.vII ?? 0m), 2, MidpointRounding.AwayFromZero);
             var vIpiItens = NfeImpostoMapper.SomarIpi(req.InfNFe.Det);
             if (vIpiItens != Math.Round(nota.ValorIpi, 2, MidpointRounding.AwayFromZero))
                 throw new BadRequestException(
                     $"IPI dos itens ({vIpiItens:N2}) difere do IPI da nota ({nota.ValorIpi:N2}). Recalcule a nota antes de emitir.");
             if (Math.Abs(req.InfNFe.Total.ICMSTot.vICMSDeson - Math.Round(vICMSDeson, 2)) > 0.01m)
                 throw new BadRequestException("ICMS desonerado dos itens difere do total da nota. Recalcule a nota antes de emitir.");
+            // vST dos itens = ICMS-ST da nota (que compõe o vNF/ValorNota e as parcelas).
+            if (req.InfNFe.Total.ICMSTot.vST != Math.Round(nota.ValorIcmsSt, 2, MidpointRounding.AwayFromZero))
+                throw new BadRequestException(
+                    $"ICMS-ST dos itens ({req.InfNFe.Total.ICMSTot.vST:N2}) difere do ICMS-ST da nota ({nota.ValorIcmsSt:N2}). Recalcule a nota antes de emitir.");
+            ValidarDifalObrigatorio(req, simples);
 
             // Transporte: modalidade, transportadora e volumes do cabeçalho da nota.
             req.InfNFe.Transp = await MontarTransporteAsync(nota, ct);
@@ -1414,6 +1591,25 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (infCpl != null) req.InfNFe.InfAdic = new InfAdic { infCpl = infCpl };
 
             return req;
+        }
+
+        /// <summary>
+        /// SEFAZ (rejeição 694): operação interestadual (idDest 2) com consumidor final não contribuinte (indFinal 1,
+        /// indIEDest 9) exige o grupo ICMSUFDest nos itens com ICMS destacado. Bloqueia antes da SEFAZ.
+        /// Simples Nacional: não gerado (cláusula 9ª do Conv. 93/15 suspensa pelo STF na ADI 5464) — confirmar com o contador.
+        /// </summary>
+        internal static void ValidarDifalObrigatorio(EmitirNfeRequestLocal req, bool simples)
+        {
+            var ide = req.InfNFe.Ide;
+            if (simples || ide.idDest != 2 || ide.indFinal != 1 || req.InfNFe.Dest.indIEDest != 9) return;
+            var faltando = req.InfNFe.Det
+                .Where(d => d.imposto.ICMSUFDest == null
+                            && ((d.imposto.ICMS.ICMS00?.vICMS ?? 0m) > 0m || (d.imposto.ICMS.ICMS90?.vICMS ?? 0m) > 0m))
+                .Select(d => d.nItem).ToList();
+            if (faltando.Count > 0)
+                throw new BadRequestException(
+                    $"Venda interestadual para não contribuinte exige DIFAL (ICMS da UF {req.InfNFe.Dest.enderDest.UF}), não calculado nos itens {string.Join(", ", faltando)}. " +
+                    "Cadastre a alíquota interna da UF (tributacao/difal-uf) e recalcule a nota.");
         }
 
         private async Task<Transp> MontarTransporteAsync(NotaFiscal nota, CancellationToken ct)
