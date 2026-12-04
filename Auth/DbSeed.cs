@@ -43,7 +43,11 @@ namespace GrupoTecnofix_Api.Auth
                 (Codigo: "financeiro.baixar", Descricao: "Financeiro - baixar parcelas"),
                 (Codigo: "financeiro.estornar", Descricao: "Financeiro - estornar baixas"),
                 (Codigo: "relatorios.read", Descricao: "Relatórios - visualizar"),
-                (Codigo: "relatorios.export", Descricao: "Relatórios - exportar (Excel)")
+                (Codigo: "relatorios.export", Descricao: "Relatórios - exportar (Excel)"),
+                (Codigo: "naoconformidades.read", Descricao: "Não conformidades - visualizar"),
+                (Codigo: "naoconformidades.create", Descricao: "Não conformidades - criar"),
+                (Codigo: "naoconformidades.update", Descricao: "Não conformidades - alterar"),
+                (Codigo: "naoconformidades.delete", Descricao: "Não conformidades - excluir")
             };
             foreach (var np in novasPermissoes)
             {
