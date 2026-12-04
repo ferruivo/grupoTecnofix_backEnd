@@ -145,7 +145,126 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 };
             }).ToList();
 
+            await PreencherComprasECoberturaAsync(dto, hoje, iniMes, iniProx, iniAnt, ct);
+
             return dto;
+        }
+
+        private async Task PreencherComprasECoberturaAsync(DashboardResumoDto dto, DateTime hoje, DateTime iniMes, DateTime iniProx, DateTime iniAnt, CancellationToken ct)
+        {
+            // ---- Pedidos de compra: itens com saldo a receber (qtd pedida - qtd já recebida em lotes)
+            var pcItens = await (from i in _db.PedidosCompraItens.AsNoTracking()
+                                 join pc in _db.PedidosCompras.AsNoTracking() on i.IdPedidoCompra equals pc.IdPedidoCompra
+                                 join f in _db.Fornecedores.AsNoTracking() on pc.IdFornecedor equals f.IdFornecedor
+                                 select new
+                                 {
+                                     i.IdPedidoCompra,
+                                     i.IdProduto,
+                                     i.Quantidade,
+                                     i.PrecoUnitario,
+                                     pc.DataEmissao,
+                                     Fornecedor = f.Fantasia ?? f.Razaosocial,
+                                     Recebido = _db.Lotes.Where(l => l.PedidoCompra == i.IdPedidoCompra && l.ItemPedidoCompra == i.Item)
+                                                         .Sum(l => (decimal?)l.Quantidade) ?? 0m
+                                 }).ToListAsync(ct);
+            var pcPend = pcItens.Where(x => x.Quantidade > x.Recebido)
+                                .Select(x => new { x.IdPedidoCompra, x.IdProduto, x.DataEmissao, x.Fornecedor, Pend = x.Quantidade - x.Recebido, x.PrecoUnitario })
+                                .ToList();
+
+            var abertos = pcPend.GroupBy(x => new { x.IdPedidoCompra, x.Fornecedor, x.DataEmissao }).ToList();
+            dto.PedidosCompraAbertos = abertos.Count;
+            dto.ValorPedidosCompraAbertos = pcPend.Sum(x => x.Pend * x.PrecoUnitario);
+            dto.PedidosCompraEmAberto = abertos
+                .OrderByDescending(g => g.Key.IdPedidoCompra).Take(8)
+                .Select(g => new DashboardPedidoCompraDto
+                {
+                    IdPedidoCompra = g.Key.IdPedidoCompra,
+                    Fornecedor = g.Key.Fornecedor ?? string.Empty,
+                    DataEmissao = g.Key.DataEmissao.ToDateTime(TimeOnly.MinValue),
+                    ItensPendentes = g.Count(),
+                    ValorPendente = g.Sum(x => x.Pend * x.PrecoUnitario)
+                }).ToList();
+
+            // ---- Compras por mês (últimos 6) e comparativo
+            var iniSerie = iniMes.AddMonths(-5);
+            var dIni = DateOnly.FromDateTime(iniSerie);
+            var dFim = DateOnly.FromDateTime(iniProx);
+            var compras = await _db.PedidosCompras.AsNoTracking()
+                .Where(p => p.DataEmissao >= dIni && p.DataEmissao < dFim)
+                .Select(p => new { p.DataEmissao.Year, p.DataEmissao.Month, p.TotalPedido })
+                .ToListAsync(ct);
+            for (var m = iniSerie; m < iniProx; m = m.AddMonths(1))
+            {
+                var g = compras.Where(c => c.Year == m.Year && c.Month == m.Month).ToList();
+                dto.ComprasPorMes.Add(new DashboardVendaMesDto { Mes = m.ToString("yyyy-MM"), Valor = g.Sum(c => c.TotalPedido), Pedidos = g.Count });
+            }
+            var cm = dto.ComprasPorMes[^1];
+            var ca = dto.ComprasPorMes[^2];
+            dto.ValorComprasMes = cm.Valor; dto.PedidosCompraMes = cm.Pedidos;
+            dto.ValorComprasMesAnterior = ca.Valor; dto.PedidosCompraMesAnterior = ca.Pedidos;
+
+            // ---- Venda pendente (itens sem lote liberado) por produto
+            var pvPend = await (from i in _db.PedidosVendaItens.AsNoTracking()
+                                let consumido = _db.Consumolotes.Where(c => c.Idpedidovenda == i.IdPedidoVenda && c.Item == i.Item)
+                                                                .Sum(c => (decimal?)c.Quantidade) ?? 0m
+                                where i.Quantidade > consumido
+                                select new { i.IdPedidoVenda, i.IdProduto, Pend = i.Quantidade - consumido })
+                               .ToListAsync(ct);
+            if (pvPend.Count == 0) return;
+
+            var estoque = (await _db.Lotes.AsNoTracking()
+                    .Where(l => (l.Status == "A" || l.Status == "C"))
+                    .GroupBy(l => l.IdProduto)
+                    .Select(g => new { IdProduto = g.Key, Saldo = g.Sum(l => l.Quantidade - (l.QtdUtilizada ?? 0m)) })
+                    .ToListAsync(ct))
+                .ToDictionary(x => x.IdProduto, x => x.Saldo);
+
+            var porProduto = pvPend.GroupBy(x => x.IdProduto).Select(g => new
+            {
+                IdProduto = g.Key,
+                Qtd = g.Sum(x => x.Pend),
+                Pedidos = g.Select(x => x.IdPedidoVenda).Distinct().OrderBy(x => x).ToList()
+            }).ToList();
+
+            var linhas = new List<(int IdProduto, decimal Qtd, decimal Est, decimal Falta, decimal Rec, string Sit, List<int> Pv, List<int> Pc)>();
+            foreach (var p in porProduto)
+            {
+                var est = Math.Max(0m, estoque.GetValueOrDefault(p.IdProduto));
+                var falta = p.Qtd - est;
+                if (falta <= 0) continue;
+                var pcsProd = pcPend.Where(x => x.IdProduto == p.IdProduto).ToList();
+                var rec = pcsProd.Sum(x => x.Pend);
+                var sit = rec >= falta ? "coberto" : rec > 0 ? "parcial" : "sem";
+                linhas.Add((p.IdProduto, p.Qtd, est, falta, rec, sit, p.Pedidos, pcsProd.Select(x => x.IdPedidoCompra).Distinct().OrderBy(x => x).ToList()));
+            }
+            if (linhas.Count == 0) return;
+
+            dto.ProdutosSemEstoque = linhas.Count;
+            dto.ProdutosCobertos = linhas.Count(l => l.Sit == "coberto");
+            dto.ProdutosParciais = linhas.Count(l => l.Sit == "parcial");
+            dto.ProdutosSemCobertura = linhas.Count(l => l.Sit == "sem");
+
+            var ids = linhas.Select(l => l.IdProduto).ToList();
+            var prods = await _db.Produtos.AsNoTracking().Where(p => ids.Contains(p.IdProduto))
+                .Select(p => new { p.IdProduto, p.Codigo, p.Descricao }).ToDictionaryAsync(p => p.IdProduto, ct);
+
+            static int Ordem(string s) => s == "sem" ? 0 : s == "parcial" ? 1 : 2;
+            dto.ItensSemEstoque = linhas
+                .OrderBy(l => Ordem(l.Sit)).ThenByDescending(l => l.Falta)
+                .Take(15)
+                .Select(l => new DashboardSemEstoqueDto
+                {
+                    IdProduto = l.IdProduto,
+                    ProdutoCodigo = prods.TryGetValue(l.IdProduto, out var pr) ? pr.Codigo : string.Empty,
+                    ProdutoDescricao = pr?.Descricao ?? string.Empty,
+                    QtdVendida = l.Qtd,
+                    Estoque = l.Est,
+                    Falta = l.Falta,
+                    AReceber = l.Rec,
+                    Situacao = l.Sit,
+                    PedidosVenda = l.Pv.Take(8).ToList(),
+                    PedidosCompra = l.Pc.Take(8).ToList()
+                }).ToList();
         }
 
         private Task<int> ContaFilaAsync(long status, CancellationToken ct) =>

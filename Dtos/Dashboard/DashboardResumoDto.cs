@@ -21,6 +21,46 @@ namespace GrupoTecnofix_Api.Dtos.Dashboard
         public List<DashboardLoteDto> LotesParaInspecao { get; set; } = new();
         public List<DashboardTopClienteDto> TopClientesMes { get; set; } = new();
         public List<DashboardAtividadeDto> AtividadeRecente { get; set; } = new();
+
+        // Compras
+        public decimal ValorComprasMes { get; set; }
+        public decimal ValorComprasMesAnterior { get; set; }
+        public int PedidosCompraMes { get; set; }
+        public int PedidosCompraMesAnterior { get; set; }
+        public int PedidosCompraAbertos { get; set; }
+        public decimal ValorPedidosCompraAbertos { get; set; }
+        public List<DashboardVendaMesDto> ComprasPorMes { get; set; } = new();
+        public List<DashboardPedidoCompraDto> PedidosCompraEmAberto { get; set; } = new();
+
+        // Cobertura: vendido sem estoque x pedido de compra ainda não recebido
+        public int ProdutosSemEstoque { get; set; }
+        public int ProdutosCobertos { get; set; }
+        public int ProdutosParciais { get; set; }
+        public int ProdutosSemCobertura { get; set; }
+        public List<DashboardSemEstoqueDto> ItensSemEstoque { get; set; } = new();
+    }
+
+    public class DashboardPedidoCompraDto
+    {
+        public int IdPedidoCompra { get; set; }
+        public string Fornecedor { get; set; } = null!;
+        public DateTime DataEmissao { get; set; }
+        public int ItensPendentes { get; set; }
+        public decimal ValorPendente { get; set; }
+    }
+
+    public class DashboardSemEstoqueDto
+    {
+        public int IdProduto { get; set; }
+        public string ProdutoCodigo { get; set; } = null!;
+        public string ProdutoDescricao { get; set; } = null!;
+        public decimal QtdVendida { get; set; }   // vendida e ainda sem lote liberado
+        public decimal Estoque { get; set; }      // saldo disponível (lotes liberáveis)
+        public decimal Falta { get; set; }        // QtdVendida - Estoque
+        public decimal AReceber { get; set; }     // saldo de pedidos de compra ainda não recebido
+        public string Situacao { get; set; } = null!; // coberto | parcial | sem
+        public List<int> PedidosVenda { get; set; } = new();
+        public List<int> PedidosCompra { get; set; } = new();
     }
 
     public class DashboardAtividadeDto
