@@ -163,12 +163,16 @@ builder.Services.AddScoped<IDevolucaoVendasRepository, DevolucaoVendasRepository
 builder.Services.AddScoped<IDevolucaoVendasService, DevolucaoVendasService>();
 builder.Services.AddScoped<IPendenciaComprasRepository, PendenciaComprasRepository>();
 builder.Services.AddScoped<IPendenciaComprasService, PendenciaComprasService>();
+builder.Services.AddScoped<ISaldoEstoqueRepository, SaldoEstoqueRepository>();
+builder.Services.AddScoped<ISaldoEstoqueService, SaldoEstoqueService>();
 builder.Services.AddScoped<IDevolucaoComprasRepository, DevolucaoComprasRepository>();
 builder.Services.AddScoped<IDevolucaoComprasService, DevolucaoComprasService>();
 builder.Services.AddScoped<IFaturamentoFornecedorRepository, FaturamentoFornecedorRepository>();
 builder.Services.AddScoped<IFaturamentoFornecedorService, FaturamentoFornecedorService>();
 builder.Services.AddScoped<IKardexVendaRepository, KardexVendaRepository>();
 builder.Services.AddScoped<IKardexVendaService, KardexVendaService>();
+builder.Services.AddScoped<IMovimentacaoEstoqueRepository, MovimentacaoEstoqueRepository>();
+builder.Services.AddScoped<IMovimentacaoEstoqueService, MovimentacaoEstoqueService>();
 builder.Services.AddScoped<IVendasSegmentoRepository, VendasSegmentoRepository>();
 builder.Services.AddScoped<IVendasSegmentoService, VendasSegmentoService>();
 builder.Services.AddScoped<IFaturamentoEstadoRepository, FaturamentoEstadoRepository>();
@@ -177,6 +181,8 @@ builder.Services.AddScoped<IFaturamentoClienteRepository, FaturamentoClienteRepo
 builder.Services.AddScoped<IFaturamentoClienteService, FaturamentoClienteService>();
 builder.Services.AddScoped<IMarkupRepository, MarkupRepository>();
 builder.Services.AddScoped<IMarkupService, MarkupService>();
+builder.Services.AddScoped<IEstoqueValorizadoRepository, EstoqueValorizadoRepository>();
+builder.Services.AddScoped<IEstoqueValorizadoService, EstoqueValorizadoService>();
 builder.Services.AddScoped<IClientesLocalidadeRepository, ClientesLocalidadeRepository>();
 builder.Services.AddScoped<IClientesLocalidadeService, ClientesLocalidadeService>();
 builder.Services.AddScoped<IVendedoresRepository, VendedoresRepository>();
@@ -218,6 +224,8 @@ builder.Services.AddScoped<ILotesInspecoesRepository, LotesInspecoesRepository>(
 builder.Services.AddScoped<ILotesInspecoesService, LotesInspecoesService>();
 builder.Services.AddScoped<INaoConformidadeRepository, NaoConformidadeRepository>();
 builder.Services.AddScoped<INaoConformidadeService, NaoConformidadeService>();
+builder.Services.AddScoped<IInventarioRepository, InventarioRepository>();
+builder.Services.AddScoped<IInventarioService, InventarioService>();
 builder.Services.AddScoped<ILiberacaoPedidoService, LiberacaoPedidoService>();
 builder.Services.AddScoped<ILiberacaoLoteRepository, LiberacaoLoteRepository>();
 builder.Services.AddScoped<ISeparacaoRepository, SeparacaoRepository>();
