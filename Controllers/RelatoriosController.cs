@@ -21,6 +21,16 @@ namespace GrupoTecnofix_Api.Controllers
             _service = service;
             _fechamentoNota = fechamentoNota;
             _estatisticas = estatisticas;
+        private readonly IPendenciaVendasService _pendenciaVendas;
+        private readonly IDevolucaoVendasService _devolucaoVendas;
+
+        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota,
+            IPendenciaVendasService pendenciaVendas, IDevolucaoVendasService devolucaoVendas)
+        {
+            _service = service;
+            _fechamentoNota = fechamentoNota;
+            _pendenciaVendas = pendenciaVendas;
+            _devolucaoVendas = devolucaoVendas;
         }
 
         // Padrao dos novos relatorios: GET (json) com [Authorize(Policy="relatorios.read")] e
@@ -86,5 +96,25 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpPost("estatistica-periodo/export")]
         public async Task<IActionResult> EstatisticaPeriodoExport([FromQuery] EstatisticaPeriodoFiltroDto filtro, CancellationToken ct)
             => File(await _estatisticas.ExportPorPeriodoAsync(filtro, ct), Xlsx, "estatistica-periodo.xlsx");
+        // ---- Pendencia de vendas (sintetico/analitico) e Devolucoes de venda
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("pendencia-vendas")]
+        public async Task<IActionResult> PendenciaVendas([FromQuery] PendenciaVendasFiltroDto filtro, CancellationToken ct)
+            => Ok(await _pendenciaVendas.GetAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("pendencia-vendas/export")]
+        public async Task<IActionResult> PendenciaVendasExport([FromQuery] PendenciaVendasFiltroDto filtro, CancellationToken ct)
+            => File(await _pendenciaVendas.ExportAsync(filtro, ct), Xlsx, filtro.Analitico ? "pendencia-vendas-analitico.xlsx" : "pendencia-vendas.xlsx");
+
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("devolucao-vendas")]
+        public async Task<IActionResult> DevolucaoVendas([FromQuery] DevolucaoVendasFiltroDto filtro, CancellationToken ct)
+            => Ok(await _devolucaoVendas.GetAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("devolucao-vendas/export")]
+        public async Task<IActionResult> DevolucaoVendasExport([FromQuery] DevolucaoVendasFiltroDto filtro, CancellationToken ct)
+            => File(await _devolucaoVendas.ExportAsync(filtro, ct), Xlsx, "devolucao-vendas.xlsx");
     }
 }
