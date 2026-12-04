@@ -82,7 +82,7 @@ namespace GrupoTecnofix_Api.BLL.Services
             return base64;
         }
 
-        private static string? ResolveLogoPath()
+        internal static string? ResolveLogoPath()
         {
             // try several likely locations (preserve casing variations) relative to app base and current dir
             var baseDir = AppContext.BaseDirectory ?? Directory.GetCurrentDirectory();
