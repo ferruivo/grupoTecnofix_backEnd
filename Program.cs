@@ -161,6 +161,10 @@ builder.Services.AddScoped<IFaturamentoEstadoRepository, FaturamentoEstadoReposi
 builder.Services.AddScoped<IFaturamentoEstadoService, FaturamentoEstadoService>();
 builder.Services.AddScoped<IFaturamentoClienteRepository, FaturamentoClienteRepository>();
 builder.Services.AddScoped<IFaturamentoClienteService, FaturamentoClienteService>();
+builder.Services.AddScoped<IMarkupRepository, MarkupRepository>();
+builder.Services.AddScoped<IMarkupService, MarkupService>();
+builder.Services.AddScoped<IClientesLocalidadeRepository, ClientesLocalidadeRepository>();
+builder.Services.AddScoped<IClientesLocalidadeService, ClientesLocalidadeService>();
 builder.Services.AddScoped<IVendedoresRepository, VendedoresRepository>();
 builder.Services.AddScoped<IVendedoresService, VendedoresService>();
 builder.Services.AddScoped<IMunicipiosRepository, MunicipiosRepository>();
