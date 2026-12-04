@@ -151,6 +151,8 @@ builder.Services.AddScoped<IGraficosVendasRepository, GraficosVendasRepository>(
 builder.Services.AddScoped<IGraficosVendasService, GraficosVendasService>();
 builder.Services.AddScoped<IPrazoEntregaRepository, PrazoEntregaRepository>();
 builder.Services.AddScoped<IPrazoEntregaService, PrazoEntregaService>();
+builder.Services.AddScoped<ICertificadoQualidadeRepository, CertificadoQualidadeRepository>();
+builder.Services.AddScoped<ICertificadoQualidadeService, CertificadoQualidadeService>();
 builder.Services.AddScoped<IPendenciaVendasRepository, PendenciaVendasRepository>();
 builder.Services.AddScoped<IPendenciaVendasService, PendenciaVendasService>();
 builder.Services.AddScoped<IDevolucaoVendasRepository, DevolucaoVendasRepository>();
