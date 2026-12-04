@@ -15,12 +15,15 @@ namespace GrupoTecnofix_Api.Controllers
         private readonly IRelatoriosService _service;
         private readonly IFechamentoNotaService _fechamentoNota;
         private readonly IVendasSegmentoService _vendasSegmento;
+        private readonly IFaturamentoEstadoService _faturamentoEstado;
 
-        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota, IVendasSegmentoService vendasSegmento)
+        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota, IVendasSegmentoService vendasSegmento,
+            IFaturamentoEstadoService faturamentoEstado)
         {
             _service = service;
             _fechamentoNota = fechamentoNota;
             _vendasSegmento = vendasSegmento;
+            _faturamentoEstado = faturamentoEstado;
         }
 
         // Padrao dos novos relatorios: GET (json) com [Authorize(Policy="relatorios.read")] e
@@ -44,6 +47,16 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpPost("vendas-segmento/export")]
         public async Task<IActionResult> VendasSegmentoExport([FromQuery] VendasSegmentoFiltroDto filtro, CancellationToken ct)
             => File(await _vendasSegmento.ExportAsync(filtro, ct), Xlsx, "vendas-segmento.xlsx");
+
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("faturamento-estado")]
+        public async Task<IActionResult> FaturamentoEstado([FromQuery] FaturamentoEstadoFiltroDto filtro, CancellationToken ct)
+            => Ok(await _faturamentoEstado.GetAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("faturamento-estado/export")]
+        public async Task<IActionResult> FaturamentoEstadoExport([FromQuery] FaturamentoEstadoFiltroDto filtro, CancellationToken ct)
+            => File(await _faturamentoEstado.ExportAsync(filtro, ct), Xlsx, "faturamento-estado.xlsx");
 
         [Authorize(Policy = "pedidosvenda.read")]
         [HttpGet("pedidos-por-cidade")]
