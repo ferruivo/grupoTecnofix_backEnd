@@ -32,13 +32,13 @@ namespace GrupoTecnofix_Api.Controllers
             => File(await _pendencia.ExportAsync(filtro, ct), Xlsx, "pendencia-compras.xlsx");
 
         [Authorize(Policy = "relatorios.read")]
-        [HttpGet("devolucoes-compra")]
-        public async Task<IActionResult> DevolucoesCompra([FromQuery] DevolucaoComprasFiltroDto filtro, CancellationToken ct)
+        [HttpGet("devolucao-compras")]
+        public async Task<IActionResult> DevolucaoCompras([FromQuery] DevolucaoComprasFiltroDto filtro, CancellationToken ct)
             => Ok(await _devolucao.GetAsync(filtro, ct));
 
         [Authorize(Policy = "relatorios.export")]
-        [HttpPost("devolucoes-compra/export")]
-        public async Task<IActionResult> DevolucoesCompraExport([FromQuery] DevolucaoComprasFiltroDto filtro, CancellationToken ct)
-            => File(await _devolucao.ExportAsync(filtro, ct), Xlsx, "devolucoes-compra.xlsx");
+        [HttpPost("devolucao-compras/export")]
+        public async Task<IActionResult> DevolucaoComprasExport([FromQuery] DevolucaoComprasFiltroDto filtro, CancellationToken ct)
+            => File(await _devolucao.ExportAsync(filtro, ct), Xlsx, "devolucao-compras.xlsx");
     }
 }
