@@ -10,6 +10,21 @@ namespace GrupoTecnofix_Api.Dtos.Relatorios
     {
         /// <summary>true = so NFs cujo CFOP tem Venda = 'S'.</summary>
         public bool SomenteVendas { get; set; }
+        /// <summary>Opcional: restringe o relatorio (totais, itens e cidades) a uma UF (ex.: "SP").</summary>
+        public string? Uf { get; set; }
+    }
+
+    public class FaturamentoEstadoCidadeDto
+    {
+        public string Uf { get; set; } = "";
+        public int IdMunicipio { get; set; }
+        public string Cidade { get; set; } = "";
+        public int QtdNotas { get; set; }
+        public int QtdClientes { get; set; }
+        public decimal ValorProdutos { get; set; }
+        public decimal ValorNota { get; set; }
+        /// <summary>Participacao do valor das notas da cidade no total geral do relatorio (0 a 100).</summary>
+        public decimal Percentual { get; set; }
     }
 
     public class FaturamentoEstadoItemDto
@@ -36,12 +51,16 @@ namespace GrupoTecnofix_Api.Dtos.Relatorios
     {
         public FaturamentoEstadoTotaisDto Totais { get; set; } = new();
         public List<FaturamentoEstadoItemDto> Itens { get; set; } = new();
+        /// <summary>Detalhamento por cidade (municipio do cadastro do cliente), ordenado por UF e valor desc.</summary>
+        public List<FaturamentoEstadoCidadeDto> Cidades { get; set; } = new();
     }
 
     /// <summary>Linha por NF vinda do repositorio (agregacao por UF e feita no service).</summary>
     public class FaturamentoEstadoNotaDto
     {
         public string Uf { get; set; } = "";
+        public int IdMunicipio { get; set; }
+        public string Cidade { get; set; } = "";
         public int IdCliente { get; set; }
         public decimal ValorProdutos { get; set; }
         public decimal ValorNota { get; set; }
