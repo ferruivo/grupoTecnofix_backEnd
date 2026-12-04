@@ -147,6 +147,8 @@ builder.Services.AddScoped<IVendasSegmentoRepository, VendasSegmentoRepository>(
 builder.Services.AddScoped<IVendasSegmentoService, VendasSegmentoService>();
 builder.Services.AddScoped<IFaturamentoEstadoRepository, FaturamentoEstadoRepository>();
 builder.Services.AddScoped<IFaturamentoEstadoService, FaturamentoEstadoService>();
+builder.Services.AddScoped<IFaturamentoClienteRepository, FaturamentoClienteRepository>();
+builder.Services.AddScoped<IFaturamentoClienteService, FaturamentoClienteService>();
 builder.Services.AddScoped<IVendedoresRepository, VendedoresRepository>();
 builder.Services.AddScoped<IVendedoresService, VendedoresService>();
 builder.Services.AddScoped<IMunicipiosRepository, MunicipiosRepository>();

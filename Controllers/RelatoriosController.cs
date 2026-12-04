@@ -16,14 +16,16 @@ namespace GrupoTecnofix_Api.Controllers
         private readonly IFechamentoNotaService _fechamentoNota;
         private readonly IVendasSegmentoService _vendasSegmento;
         private readonly IFaturamentoEstadoService _faturamentoEstado;
+        private readonly IFaturamentoClienteService _faturamentoCliente;
 
         public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota, IVendasSegmentoService vendasSegmento,
-            IFaturamentoEstadoService faturamentoEstado)
+            IFaturamentoEstadoService faturamentoEstado, IFaturamentoClienteService faturamentoCliente)
         {
             _service = service;
             _fechamentoNota = fechamentoNota;
             _vendasSegmento = vendasSegmento;
             _faturamentoEstado = faturamentoEstado;
+            _faturamentoCliente = faturamentoCliente;
         }
 
         // Padrao dos novos relatorios: GET (json) com [Authorize(Policy="relatorios.read")] e
@@ -57,6 +59,16 @@ namespace GrupoTecnofix_Api.Controllers
         [HttpPost("faturamento-estado/export")]
         public async Task<IActionResult> FaturamentoEstadoExport([FromQuery] FaturamentoEstadoFiltroDto filtro, CancellationToken ct)
             => File(await _faturamentoEstado.ExportAsync(filtro, ct), Xlsx, "faturamento-estado.xlsx");
+
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("faturamento-cliente")]
+        public async Task<IActionResult> FaturamentoCliente([FromQuery] FaturamentoClienteFiltroDto filtro, CancellationToken ct)
+            => Ok(await _faturamentoCliente.GetAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("faturamento-cliente/export")]
+        public async Task<IActionResult> FaturamentoClienteExport([FromQuery] FaturamentoClienteFiltroDto filtro, CancellationToken ct)
+            => File(await _faturamentoCliente.ExportAsync(filtro, ct), Xlsx, "faturamento-cliente.xlsx");
 
         [Authorize(Policy = "pedidosvenda.read")]
         [HttpGet("pedidos-por-cidade")]
