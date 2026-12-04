@@ -147,6 +147,8 @@ builder.Services.AddScoped<IItensGrupoRepository, ItensGrupoRepository>();
 builder.Services.AddScoped<IItensGrupoService, ItensGrupoService>();
 builder.Services.AddScoped<IEstatisticasVendaRepository, EstatisticasVendaRepository>();
 builder.Services.AddScoped<IEstatisticasVendaService, EstatisticasVendaService>();
+builder.Services.AddScoped<IGraficosVendasRepository, GraficosVendasRepository>();
+builder.Services.AddScoped<IGraficosVendasService, GraficosVendasService>();
 builder.Services.AddScoped<IPendenciaVendasRepository, PendenciaVendasRepository>();
 builder.Services.AddScoped<IPendenciaVendasService, PendenciaVendasService>();
 builder.Services.AddScoped<IDevolucaoVendasRepository, DevolucaoVendasRepository>();
