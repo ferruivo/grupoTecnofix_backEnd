@@ -14,11 +14,13 @@ namespace GrupoTecnofix_Api.Controllers
 
         private readonly IRelatoriosService _service;
         private readonly IFechamentoNotaService _fechamentoNota;
+        private readonly IEstatisticasVendaService _estatisticas;
 
-        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota)
+        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota, IEstatisticasVendaService estatisticas)
         {
             _service = service;
             _fechamentoNota = fechamentoNota;
+            _estatisticas = estatisticas;
         }
 
         // Padrao dos novos relatorios: GET (json) com [Authorize(Policy="relatorios.read")] e
@@ -53,5 +55,36 @@ namespace GrupoTecnofix_Api.Controllers
             var bytes = await _service.ExportPedidosPorCidadeAsync(filtro, ct);
             return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pedidos-por-cidade.xlsx");
         }
+
+        // ---- Estatisticas de vendas (slug: estatisticas) ----
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("estatistica-cliente")]
+        public async Task<IActionResult> EstatisticaCliente([FromQuery] EstatisticaClientesFiltroDto filtro, CancellationToken ct)
+            => Ok(await _estatisticas.GetPorClienteAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("estatistica-cliente/export")]
+        public async Task<IActionResult> EstatisticaClienteExport([FromQuery] EstatisticaClientesFiltroDto filtro, CancellationToken ct)
+            => File(await _estatisticas.ExportPorClienteAsync(filtro, ct), Xlsx, "estatistica-cliente.xlsx");
+
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("estatistica-vendedor")]
+        public async Task<IActionResult> EstatisticaVendedor([FromQuery] EstatisticaClientesFiltroDto filtro, CancellationToken ct)
+            => Ok(await _estatisticas.GetPorVendedorAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("estatistica-vendedor/export")]
+        public async Task<IActionResult> EstatisticaVendedorExport([FromQuery] EstatisticaClientesFiltroDto filtro, CancellationToken ct)
+            => File(await _estatisticas.ExportPorVendedorAsync(filtro, ct), Xlsx, "estatistica-vendedor.xlsx");
+
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("estatistica-periodo")]
+        public async Task<IActionResult> EstatisticaPeriodo([FromQuery] EstatisticaPeriodoFiltroDto filtro, CancellationToken ct)
+            => Ok(await _estatisticas.GetPorPeriodoAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("estatistica-periodo/export")]
+        public async Task<IActionResult> EstatisticaPeriodoExport([FromQuery] EstatisticaPeriodoFiltroDto filtro, CancellationToken ct)
+            => File(await _estatisticas.ExportPorPeriodoAsync(filtro, ct), Xlsx, "estatistica-periodo.xlsx");
     }
 }
