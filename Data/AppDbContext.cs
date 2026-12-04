@@ -131,6 +131,8 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.IdMunicipio).HasColumnName("ID_MUNICIPIO");
             entity.Property(e => e.IdMunicipioCobranca).HasColumnName("ID_MUNICIPIO_COBRANCA");
             entity.Property(e => e.IdOrigem).HasColumnName("ID_ORIGEM");
+            // adicionado manualmente - reaplicar apos re-scaffold
+            entity.Property(e => e.Segmento).HasMaxLength(50).IsUnicode(false).HasColumnName("SEGMENTO");
             entity.Property(e => e.IdTipodocumento).HasColumnName("ID_TIPODOCUMENTO");
             entity.Property(e => e.IdTransportadora).HasColumnName("ID_TRANSPORTADORA");
             entity.Property(e => e.IdUsuarioAlteracao).HasColumnName("ID_USUARIO_ALTERACAO");

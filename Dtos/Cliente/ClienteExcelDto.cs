@@ -12,5 +12,6 @@ namespace GrupoTecnofix_Api.Dtos.Cliente
         public string? Municipio { get; set; }
         public string? UF { get; set; }
         public string? OrigemCadastro { get; set; }
+        public string? Segmento { get; set; }
     }
 }
