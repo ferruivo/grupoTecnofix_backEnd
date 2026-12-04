@@ -151,10 +151,20 @@ builder.Services.AddScoped<IGraficosVendasRepository, GraficosVendasRepository>(
 builder.Services.AddScoped<IGraficosVendasService, GraficosVendasService>();
 builder.Services.AddScoped<IPrazoEntregaRepository, PrazoEntregaRepository>();
 builder.Services.AddScoped<IPrazoEntregaService, PrazoEntregaService>();
+builder.Services.AddScoped<IAtrasoFornecedorRepository, AtrasoFornecedorRepository>();
+builder.Services.AddScoped<IAtrasoFornecedorService, AtrasoFornecedorService>();
+builder.Services.AddScoped<IIqfRepository, IqfRepository>();
+builder.Services.AddScoped<IIqfService, IqfService>();
+builder.Services.AddScoped<ICertificadoQualidadeRepository, CertificadoQualidadeRepository>();
+builder.Services.AddScoped<ICertificadoQualidadeService, CertificadoQualidadeService>();
 builder.Services.AddScoped<IPendenciaVendasRepository, PendenciaVendasRepository>();
 builder.Services.AddScoped<IPendenciaVendasService, PendenciaVendasService>();
 builder.Services.AddScoped<IDevolucaoVendasRepository, DevolucaoVendasRepository>();
 builder.Services.AddScoped<IDevolucaoVendasService, DevolucaoVendasService>();
+builder.Services.AddScoped<IPendenciaComprasRepository, PendenciaComprasRepository>();
+builder.Services.AddScoped<IPendenciaComprasService, PendenciaComprasService>();
+builder.Services.AddScoped<IDevolucaoComprasRepository, DevolucaoComprasRepository>();
+builder.Services.AddScoped<IDevolucaoComprasService, DevolucaoComprasService>();
 builder.Services.AddScoped<IFaturamentoFornecedorRepository, FaturamentoFornecedorRepository>();
 builder.Services.AddScoped<IFaturamentoFornecedorService, FaturamentoFornecedorService>();
 builder.Services.AddScoped<IKardexVendaRepository, KardexVendaRepository>();
@@ -206,6 +216,8 @@ builder.Services.AddScoped<IProdutosEspecificacoesRepository, ProdutosEspecifica
 builder.Services.AddScoped<IProdutosEspecificacoesService, ProdutosEspecificacoesService>();
 builder.Services.AddScoped<ILotesInspecoesRepository, LotesInspecoesRepository>();
 builder.Services.AddScoped<ILotesInspecoesService, LotesInspecoesService>();
+builder.Services.AddScoped<INaoConformidadeRepository, NaoConformidadeRepository>();
+builder.Services.AddScoped<INaoConformidadeService, NaoConformidadeService>();
 builder.Services.AddScoped<ILiberacaoPedidoService, LiberacaoPedidoService>();
 builder.Services.AddScoped<ILiberacaoLoteRepository, LiberacaoLoteRepository>();
 builder.Services.AddScoped<ISeparacaoRepository, SeparacaoRepository>();
@@ -273,6 +285,7 @@ builder.Services.AddAutoMapper(cfg =>
     cfg.AddProfile<PedidoVendaProfile>();
     cfg.AddProfile<EspecificacoesProfile>();
     cfg.AddProfile<LotesInspecoesProfile>();
+    cfg.AddProfile<NaoConformidadeProfile>();
     cfg.AddProfile<NotaFiscalProfile>();
 
 });
