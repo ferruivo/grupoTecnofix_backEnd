@@ -15,6 +15,7 @@ namespace GrupoTecnofix_Api.BLL.Interfaces
         Task UpdateAsync(int id, ClienteCreateUpdate dto, CancellationToken ct);
 
         Task<List<OrigemCadastroDto>> GetListOrigemAsync(string? search, CancellationToken ct);
+        List<string> GetSegmentos();
         Task<List<TipoDocumentoDto>> GetListTipoDocumentoAsync(string? search, CancellationToken ct);
 
         // Lookup

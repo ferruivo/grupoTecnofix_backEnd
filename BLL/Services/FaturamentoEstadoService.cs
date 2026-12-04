@@ -1,3 +1,4 @@
+using ClosedXML.Excel;
 using GrupoTecnofix_Api.BLL.Interfaces;
 using GrupoTecnofix_Api.Data.Interface;
 using GrupoTecnofix_Api.Dtos.Relatorios;
@@ -37,9 +38,30 @@ namespace GrupoTecnofix_Api.BLL.Services
                 .OrderByDescending(i => i.ValorNota).ThenBy(i => i.Uf)
                 .ToList();
 
+            var cidades = notas
+                .GroupBy(n => new { n.Uf, n.IdMunicipio, n.Cidade })
+                .Select(g =>
+                {
+                    var valor = g.Sum(x => x.ValorNota);
+                    return new FaturamentoEstadoCidadeDto
+                    {
+                        Uf = g.Key.Uf,
+                        IdMunicipio = g.Key.IdMunicipio,
+                        Cidade = g.Key.Cidade,
+                        QtdNotas = g.Count(),
+                        QtdClientes = g.Select(x => x.IdCliente).Distinct().Count(),
+                        ValorProdutos = g.Sum(x => x.ValorProdutos),
+                        ValorNota = valor,
+                        Percentual = totalNota == 0 ? 0 : Math.Round(valor / totalNota * 100, 2)
+                    };
+                })
+                .OrderBy(c => c.Uf).ThenByDescending(c => c.ValorNota).ThenBy(c => c.Cidade)
+                .ToList();
+
             return new FaturamentoEstadoDto
             {
                 Itens = itens,
+                Cidades = cidades,
                 Totais = new FaturamentoEstadoTotaisDto
                 {
                     QtdUfs = itens.Count,
@@ -65,7 +87,30 @@ namespace GrupoTecnofix_Api.BLL.Services
                 Coluna<FaturamentoEstadoItemDto>.Decimal("%", x => x.Percentual)
             };
             var totais = new object?[] { "TOTAL", t.QtdNotas, t.QtdClientes, t.ValorProdutos, t.ValorNota, t.ValorNota == 0 ? 0m : 100m };
-            return RelatorioExcel.Gerar("Faturamento por Estado", colunas, r.Itens, totais);
+            var abaUf = RelatorioExcel.Gerar("Faturamento por Estado", colunas, r.Itens, totais);
+
+            var colunasCidade = new List<Coluna<FaturamentoEstadoCidadeDto>>
+            {
+                Coluna<FaturamentoEstadoCidadeDto>.Texto("UF", x => x.Uf),
+                Coluna<FaturamentoEstadoCidadeDto>.Texto("Cidade", x => x.Cidade),
+                Coluna<FaturamentoEstadoCidadeDto>.Inteiro("Notas", x => x.QtdNotas),
+                Coluna<FaturamentoEstadoCidadeDto>.Inteiro("Clientes", x => x.QtdClientes),
+                Coluna<FaturamentoEstadoCidadeDto>.Decimal("Produtos", x => x.ValorProdutos),
+                Coluna<FaturamentoEstadoCidadeDto>.Decimal("Valor NF", x => x.ValorNota),
+                Coluna<FaturamentoEstadoCidadeDto>.Decimal("%", x => x.Percentual)
+            };
+            var totaisCidade = new object?[] { "TOTAL", null, t.QtdNotas, t.QtdClientes, t.ValorProdutos, t.ValorNota, t.ValorNota == 0 ? 0m : 100m };
+            var abaCidade = RelatorioExcel.Gerar("Por cidade", colunasCidade, r.Cidades, totaisCidade);
+
+            // Junta as duas abas em um unico arquivo (RelatorioExcel gera 1 aba por chamada).
+            using var msUf = new MemoryStream(abaUf);
+            using var msCid = new MemoryStream(abaCidade);
+            using var wb = new XLWorkbook(msUf);
+            using var wbCid = new XLWorkbook(msCid);
+            wbCid.Worksheet(1).CopyTo(wb, "Por cidade");
+            using var saida = new MemoryStream();
+            wb.SaveAs(saida);
+            return saida.ToArray();
         }
     }
 }

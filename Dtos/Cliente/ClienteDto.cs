@@ -38,6 +38,7 @@ namespace GrupoTecnofix_Api.Dtos.Cliente
         public string? Suframa { get; set; }
         public bool IpiBc { get; set; }              // default false
         public int IdOrigem { get; set; }            // FK obrigatório
+        public string? Segmento { get; set; }
 
         public string? Observacao { get; set; }
         public string? ObservacaoOrdemExpedicao { get; set; }

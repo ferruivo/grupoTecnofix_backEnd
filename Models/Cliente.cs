@@ -73,4 +73,7 @@ public partial class Cliente
 
     public bool IpiBc { get; set; }
     public int? IdPagamento { get; set; }
+
+    // adicionado manualmente - reaplicar apos re-scaffold (Scripts/SQL/20261204_clientes_segmento.sql)
+    public string? Segmento { get; set; }
 }
