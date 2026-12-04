@@ -155,6 +155,10 @@ builder.Services.AddScoped<IPendenciaVendasRepository, PendenciaVendasRepository
 builder.Services.AddScoped<IPendenciaVendasService, PendenciaVendasService>();
 builder.Services.AddScoped<IDevolucaoVendasRepository, DevolucaoVendasRepository>();
 builder.Services.AddScoped<IDevolucaoVendasService, DevolucaoVendasService>();
+builder.Services.AddScoped<IPendenciaComprasRepository, PendenciaComprasRepository>();
+builder.Services.AddScoped<IPendenciaComprasService, PendenciaComprasService>();
+builder.Services.AddScoped<IDevolucaoComprasRepository, DevolucaoComprasRepository>();
+builder.Services.AddScoped<IDevolucaoComprasService, DevolucaoComprasService>();
 builder.Services.AddScoped<IFaturamentoFornecedorRepository, FaturamentoFornecedorRepository>();
 builder.Services.AddScoped<IFaturamentoFornecedorService, FaturamentoFornecedorService>();
 builder.Services.AddScoped<IKardexVendaRepository, KardexVendaRepository>();
