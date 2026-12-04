@@ -141,6 +141,8 @@ builder.Services.AddScoped<IDashboardRepository, DashboardRepository>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IRelatoriosRepository, RelatoriosRepository>();
 builder.Services.AddScoped<IRelatoriosService, RelatoriosService>();
+builder.Services.AddScoped<IFechamentoNotaRepository, FechamentoNotaRepository>();
+builder.Services.AddScoped<IFechamentoNotaService, FechamentoNotaService>();
 builder.Services.AddScoped<IVendedoresRepository, VendedoresRepository>();
 builder.Services.AddScoped<IVendedoresService, VendedoresService>();
 builder.Services.AddScoped<IMunicipiosRepository, MunicipiosRepository>();

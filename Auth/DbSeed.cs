@@ -41,7 +41,9 @@ namespace GrupoTecnofix_Api.Auth
                 (Codigo: "financeiro.cadastros.update", Descricao: "Financeiro - cadastros - alterar"),
                 (Codigo: "financeiro.cadastros.delete", Descricao: "Financeiro - cadastros - excluir"),
                 (Codigo: "financeiro.baixar", Descricao: "Financeiro - baixar parcelas"),
-                (Codigo: "financeiro.estornar", Descricao: "Financeiro - estornar baixas")
+                (Codigo: "financeiro.estornar", Descricao: "Financeiro - estornar baixas"),
+                (Codigo: "relatorios.read", Descricao: "Relatórios - visualizar"),
+                (Codigo: "relatorios.export", Descricao: "Relatórios - exportar (Excel)")
             };
             foreach (var np in novasPermissoes)
             {

@@ -10,9 +10,28 @@ namespace GrupoTecnofix_Api.Controllers
     [Authorize]
     public class RelatoriosController : ControllerBase
     {
-        private readonly IRelatoriosService _service;
+        private const string Xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-        public RelatoriosController(IRelatoriosService service) => _service = service;
+        private readonly IRelatoriosService _service;
+        private readonly IFechamentoNotaService _fechamentoNota;
+
+        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota)
+        {
+            _service = service;
+            _fechamentoNota = fechamentoNota;
+        }
+
+        // Padrao dos novos relatorios: GET (json) com [Authorize(Policy="relatorios.read")] e
+        // POST .../export (xlsx) com "relatorios.export"; filtro herda RelatorioFiltroDto via [FromQuery].
+        [Authorize(Policy = "relatorios.read")]
+        [HttpGet("fechamento-nota")]
+        public async Task<IActionResult> FechamentoNota([FromQuery] FechamentoNotaFiltroDto filtro, CancellationToken ct)
+            => Ok(await _fechamentoNota.GetAsync(filtro, ct));
+
+        [Authorize(Policy = "relatorios.export")]
+        [HttpPost("fechamento-nota/export")]
+        public async Task<IActionResult> FechamentoNotaExport([FromQuery] FechamentoNotaFiltroDto filtro, CancellationToken ct)
+            => File(await _fechamentoNota.ExportAsync(filtro, ct), Xlsx, "fechamento-nota.xlsx");
 
         [Authorize(Policy = "pedidosvenda.read")]
         [HttpGet("pedidos-por-cidade")]
