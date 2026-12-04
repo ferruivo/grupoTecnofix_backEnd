@@ -1,15 +1,14 @@
 namespace GrupoTecnofix_Api.Dtos.Relatorios
 {
     /// <summary>
-    /// Filtros: DataInicio, DataFim, IdVendedor (vendedor interno do cadastro do cliente), IdSegmento e
+    /// Filtros: DataInicio, DataFim, IdVendedor (vendedor interno do cadastro do cliente), Segmento e
     /// SomenteVendas. IdCliente tambem e respeitado. Demais campos do filtro base sao ignorados.
-    /// DIVERGENCIA DO LEGADO: o legado filtrava clientes.segmento (texto livre: AGRICOLA, AUTOMOTIVO, COLAS...);
-    /// o banco novo nao tem coluna de segmento - usa-se Cliente.IdOrigem (ORIGENS_CADASTRO) como segmento.
+    /// Segmento = Cliente.Segmento (lista fixa do legado: GET /clientes/segmentos). Clientes sem segmento aparecem agrupados com Segmento vazio.
     /// </summary>
     public class VendasSegmentoFiltroDto : RelatorioFiltroDto
     {
-        /// <summary>ID da origem de cadastro usada como segmento (nulo = todos os segmentos).</summary>
-        public int? IdSegmento { get; set; }
+        /// <summary>Segmento do cliente (um valor de GET /clientes/segmentos); vazio = todos. Valor fora da lista retorna 400.</summary>
+        public string? Segmento { get; set; }
 
         /// <summary>true = so NFs cujo CFOP tem Venda = 'S'. (O legado nao filtrava CFOP; so status 'N'.)</summary>
         public bool SomenteVendas { get; set; }
@@ -23,7 +22,6 @@ namespace GrupoTecnofix_Api.Dtos.Relatorios
         public DateOnly DataEmissao { get; set; }
         public int? IdCliente { get; set; }
         public string Cliente { get; set; } = "";
-        public int? IdSegmento { get; set; }
         public string Segmento { get; set; } = "";
         public int Item { get; set; }
         public string Codigo { get; set; } = "";
@@ -36,7 +34,6 @@ namespace GrupoTecnofix_Api.Dtos.Relatorios
 
     public class VendasSegmentoResumoDto
     {
-        public int? IdSegmento { get; set; }
         public string Segmento { get; set; } = "";
         public int QtdNotas { get; set; }
         public int QtdClientes { get; set; }
