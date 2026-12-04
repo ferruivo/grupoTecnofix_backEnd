@@ -15,31 +15,22 @@ namespace GrupoTecnofix_Api.Controllers
         private readonly IRelatoriosService _service;
         private readonly IFechamentoNotaService _fechamentoNota;
         private readonly IEstatisticasVendaService _estatisticas;
-
-        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota, IEstatisticasVendaService estatisticas)
-        {
-            _service = service;
-            _fechamentoNota = fechamentoNota;
-            _estatisticas = estatisticas;
         private readonly IPendenciaVendasService _pendenciaVendas;
         private readonly IDevolucaoVendasService _devolucaoVendas;
-
-        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota,
-            IPendenciaVendasService pendenciaVendas, IDevolucaoVendasService devolucaoVendas)
-        {
-            _service = service;
-            _fechamentoNota = fechamentoNota;
-            _pendenciaVendas = pendenciaVendas;
-            _devolucaoVendas = devolucaoVendas;
         private readonly IVendasSegmentoService _vendasSegmento;
         private readonly IFaturamentoEstadoService _faturamentoEstado;
         private readonly IFaturamentoClienteService _faturamentoCliente;
 
-        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota, IVendasSegmentoService vendasSegmento,
+        public RelatoriosController(IRelatoriosService service, IFechamentoNotaService fechamentoNota,
+            IEstatisticasVendaService estatisticas, IPendenciaVendasService pendenciaVendas,
+            IDevolucaoVendasService devolucaoVendas, IVendasSegmentoService vendasSegmento,
             IFaturamentoEstadoService faturamentoEstado, IFaturamentoClienteService faturamentoCliente)
         {
             _service = service;
             _fechamentoNota = fechamentoNota;
+            _estatisticas = estatisticas;
+            _pendenciaVendas = pendenciaVendas;
+            _devolucaoVendas = devolucaoVendas;
             _vendasSegmento = vendasSegmento;
             _faturamentoEstado = faturamentoEstado;
             _faturamentoCliente = faturamentoCliente;
