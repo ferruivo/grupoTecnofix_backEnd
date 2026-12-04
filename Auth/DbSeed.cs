@@ -47,7 +47,10 @@ namespace GrupoTecnofix_Api.Auth
                 (Codigo: "naoconformidades.read", Descricao: "Não conformidades - visualizar"),
                 (Codigo: "naoconformidades.create", Descricao: "Não conformidades - criar"),
                 (Codigo: "naoconformidades.update", Descricao: "Não conformidades - alterar"),
-                (Codigo: "naoconformidades.delete", Descricao: "Não conformidades - excluir")
+                (Codigo: "naoconformidades.delete", Descricao: "Não conformidades - excluir"),
+                (Codigo: "inventario.read", Descricao: "Inventário - visualizar"),
+                (Codigo: "inventario.create", Descricao: "Inventário - abrir"),
+                (Codigo: "inventario.update", Descricao: "Inventário - contar, confirmar (ajusta saldo dos lotes) e abandonar")
             };
             foreach (var np in novasPermissoes)
             {

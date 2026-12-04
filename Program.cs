@@ -218,6 +218,8 @@ builder.Services.AddScoped<ILotesInspecoesRepository, LotesInspecoesRepository>(
 builder.Services.AddScoped<ILotesInspecoesService, LotesInspecoesService>();
 builder.Services.AddScoped<INaoConformidadeRepository, NaoConformidadeRepository>();
 builder.Services.AddScoped<INaoConformidadeService, NaoConformidadeService>();
+builder.Services.AddScoped<IInventarioRepository, InventarioRepository>();
+builder.Services.AddScoped<IInventarioService, InventarioService>();
 builder.Services.AddScoped<ILiberacaoPedidoService, LiberacaoPedidoService>();
 builder.Services.AddScoped<ILiberacaoLoteRepository, LiberacaoLoteRepository>();
 builder.Services.AddScoped<ISeparacaoRepository, SeparacaoRepository>();
