@@ -163,6 +163,8 @@ builder.Services.AddScoped<IDevolucaoVendasRepository, DevolucaoVendasRepository
 builder.Services.AddScoped<IDevolucaoVendasService, DevolucaoVendasService>();
 builder.Services.AddScoped<IPendenciaComprasRepository, PendenciaComprasRepository>();
 builder.Services.AddScoped<IPendenciaComprasService, PendenciaComprasService>();
+builder.Services.AddScoped<ISaldoEstoqueRepository, SaldoEstoqueRepository>();
+builder.Services.AddScoped<ISaldoEstoqueService, SaldoEstoqueService>();
 builder.Services.AddScoped<IDevolucaoComprasRepository, DevolucaoComprasRepository>();
 builder.Services.AddScoped<IDevolucaoComprasService, DevolucaoComprasService>();
 builder.Services.AddScoped<IFaturamentoFornecedorRepository, FaturamentoFornecedorRepository>();
