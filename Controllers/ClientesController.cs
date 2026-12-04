@@ -90,6 +90,10 @@ namespace GrupoTecnofix_Api.Controllers
        => Ok(await _service.GetListAsync(search, ct));
 
         [Authorize(Policy = "clientes.read")]
+        [HttpGet("segmentos")]
+        public IActionResult GetSegmentos() => Ok(_service.GetSegmentos());
+
+        [Authorize(Policy = "clientes.read")]
         [HttpGet("origemCadastro")]
         public async Task<IActionResult> GetOrigemCadastro([FromQuery] string? search = null, CancellationToken ct = default)
        => Ok(await _service.GetListOrigemAsync(search, ct));

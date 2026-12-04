@@ -50,6 +50,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     Contato = c.Contato,
                     Cnpj = c.Cnpj,
                     Cpf = c.Cpf,
+                    Segmento = c.Segmento,
 
                     Municipio = (
                         from m in _db.Municipios
@@ -103,6 +104,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                                     Cpf = c.Cpf,
 
                                     OrigemCadastro = o != null ? o.Descricao : null,
+                                    Segmento = c.Segmento,
 
                                     Municipio = m.Nome,
                                     UF = m.Uf
@@ -159,6 +161,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 IdVendedorexterno = c.IdVendedorexterno,
                 IdTransportadora = c.IdTransportadora,
                 IdOrigem = c.IdOrigem,
+                Segmento = c.Segmento,
                 IpiBc = c.IpiBc,
                 Suframa = c.Suframa,
                 Observacao = c.Observacao,
@@ -387,6 +390,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     Contato = c.Contato,
                     Cnpj = c.Cnpj,
                     Cpf = c.Cpf,
+                    Segmento = c.Segmento,
                     Municipio = _db.Municipios.Where(m => m.IdMunicipio == c.IdMunicipio)
                         .Select(m => new GrupoTecnofix_Api.Dtos.Municipios.MunicipioDto { Nome = m.Nome, UF = m.Uf })
                         .FirstOrDefault()

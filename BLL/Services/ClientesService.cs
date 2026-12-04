@@ -87,6 +87,7 @@ namespace GrupoTecnofix_Api.BLL.Services
         private async Task ValidarCondicaoPagamentoAsync(ClienteCreateUpdate dto, CancellationToken ct)
         {
             ValidarCondicaoInformada(dto.IdPagamento);
+            dto.Segmento = SegmentosCliente.Normalizar(dto.Segmento);
             if (!await _repo.ExisteCondicaoPagamentoAsync(dto.IdPagamento!.Value, ct))
                 throw new BadRequestException(MsgCondicaoInexistente);
         }
@@ -101,6 +102,8 @@ namespace GrupoTecnofix_Api.BLL.Services
             if (!string.IsNullOrEmpty(cpf) && await _repo.ExisteCpfAsync(cpf, excludeId, ct))
                 throw new ConflictException("Já existe um cliente cadastrado com este CPF.");
         }
+
+        public List<string> GetSegmentos() => SegmentosCliente.Lista.ToList();
 
         public async Task<List<OrigemCadastroDto>> GetListOrigemAsync(string? search, CancellationToken ct)
         {

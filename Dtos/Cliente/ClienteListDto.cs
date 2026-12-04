@@ -10,6 +10,7 @@ namespace GrupoTecnofix_Api.Dtos.Cliente
         public string Contato { get; set; } = "";
         public string? Cpf { get; set; } = "";
         public string? Cnpj { get; set; } = "";
+        public string? Segmento { get; set; }
 
         public MunicipioDto? Municipio { get; set; }
     }

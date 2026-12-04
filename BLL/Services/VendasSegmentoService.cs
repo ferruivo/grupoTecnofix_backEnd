@@ -19,11 +19,10 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             var itens = await _repo.GetItensAsync(filtro, ct);
             var segmentos = itens
-                .GroupBy(i => new { i.IdSegmento, i.Segmento })
+                .GroupBy(i => i.Segmento)
                 .Select(g => new VendasSegmentoResumoDto
                 {
-                    IdSegmento = g.Key.IdSegmento,
-                    Segmento = g.Key.Segmento,
+                    Segmento = g.Key,
                     QtdNotas = g.Select(x => x.IdNotaFiscal).Distinct().Count(),
                     QtdClientes = g.Where(x => x.IdCliente.HasValue).Select(x => x.IdCliente).Distinct().Count(),
                     Quantidade = g.Sum(x => x.Quantidade),
