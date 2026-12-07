@@ -1625,7 +1625,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                     var ie = Regex.Replace(t.InscricaoEstadual ?? string.Empty, "\\D", string.Empty);
                     transp.transporta = new Transporta
                     {
-                        CNPJ = doc.Length == 14 ? doc : null,
+                        CNPJ = DocumentoUtils.IsValidCnpj(doc) ? doc : null, // placeholder (ex.: 00.000.000/0000-00 de "O PROPRIO") é rejeitado pela SEFAZ
                         xNome = FirstNonEmpty(t.RazaoSocial?.Trim()),
                         IE = ie.Length > 0 ? ie : null,
                         xEnder = FirstNonEmpty($"{t.Endereco} {t.Numero} {t.Bairro}".Trim()),
