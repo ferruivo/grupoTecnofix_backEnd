@@ -17,6 +17,8 @@ namespace GrupoTecnofix_Api.Dtos.Relatorios
 
     public class FaturamentoClienteItemDto
     {
+        public int IdCliente { get; set; }
+        public string Cliente { get; set; } = "";
         public int IdProduto { get; set; }
         public string Codigo { get; set; } = "";
         public string Descricao { get; set; } = "";
@@ -48,6 +50,8 @@ namespace GrupoTecnofix_Api.Dtos.Relatorios
     public class FaturamentoClienteLinhaDto
     {
         public int Ano { get; set; }
+        public int IdCliente { get; set; }
+        public string Cliente { get; set; } = "";
         public int IdProduto { get; set; }
         public string Codigo { get; set; } = "";
         public string Descricao { get; set; } = "";

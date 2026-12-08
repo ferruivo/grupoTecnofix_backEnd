@@ -31,7 +31,7 @@ namespace GrupoTecnofix_Api.BLL.Services
 
             // Chave = produto (IdProduto); codigo/descricao vem do snapshot do item da NF (primeira ocorrencia).
             var itens = linhas
-                .GroupBy(l => l.IdProduto)
+                .GroupBy(l => new { l.IdCliente, l.IdProduto })
                 .Select(g =>
                 {
                     var qtds = anos.Select(a => g.Where(x => x.Ano == a).Sum(x => x.Quantidade)).ToList();
@@ -39,7 +39,9 @@ namespace GrupoTecnofix_Api.BLL.Services
                     var first = g.First();
                     return new FaturamentoClienteItemDto
                     {
-                        IdProduto = g.Key,
+                        IdCliente = g.Key.IdCliente,
+                        Cliente = first.Cliente,
+                        IdProduto = g.Key.IdProduto,
                         Codigo = first.Codigo,
                         Descricao = first.Descricao,
                         Quantidades = qtds,
@@ -48,7 +50,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                         ValorTotal = vals.Sum()
                     };
                 })
-                .OrderBy(i => i.Codigo)
+                .OrderBy(i => i.Cliente).ThenBy(i => i.Codigo)
                 .ToList();
 
             return new FaturamentoClienteDto
@@ -57,7 +59,7 @@ namespace GrupoTecnofix_Api.BLL.Services
                 Itens = itens,
                 Totais = new FaturamentoClienteTotaisDto
                 {
-                    QtdProdutos = itens.Count,
+                    QtdProdutos = itens.Select(i => i.IdProduto).Distinct().Count(),
                     Quantidades = anos.Select((_, k) => itens.Sum(i => i.Quantidades[k])).ToList(),
                     Valores = anos.Select((_, k) => itens.Sum(i => i.Valores[k])).ToList(),
                     QuantidadeTotal = itens.Sum(i => i.QuantidadeTotal),
@@ -71,10 +73,11 @@ namespace GrupoTecnofix_Api.BLL.Services
             var r = await GetAsync(filtro, ct);
             var colunas = new List<Coluna<FaturamentoClienteItemDto>>
             {
+                Coluna<FaturamentoClienteItemDto>.Texto("Cliente", x => x.Cliente),
                 Coluna<FaturamentoClienteItemDto>.Texto("Código", x => x.Codigo),
                 Coluna<FaturamentoClienteItemDto>.Texto("Produto", x => x.Descricao)
             };
-            var totais = new List<object?> { "TOTAL", null };
+            var totais = new List<object?> { "TOTAL", null, null };
             for (var k = 0; k < r.Anos.Count; k++)
             {
                 var idx = k;

@@ -20,14 +20,24 @@ namespace GrupoTecnofix_Api.Data.Repositories
                 notas = notas.Where(n => n.IdDestinatario == idc);
             }
 
+            // Codigo/descricao: snapshot do item da NF; NFs emitidas pelo sistema novo nao gravam o snapshot,
+            // entao cai para o cadastro de produto. Cliente vem do cadastro (destinatario da NF).
             var rows = await (from n in notas
                               from i in n.NotaFiscalItems
+                              join p in _db.Produtos.AsNoTracking() on i.IdProduto equals p.IdProduto into pj
+                              from p in pj.DefaultIfEmpty()
+                              join c in _db.Clientes.AsNoTracking() on n.IdDestinatario equals (int?)c.IdCliente into cj
+                              from c in cj.DefaultIfEmpty()
                               select new
                               {
                                   n.DataEmissao,
                                   i.IdProduto,
                                   i.CodigoProduto,
                                   i.DescricaoProduto,
+                                  PCodigo = p == null ? null : p.Codigo,
+                                  PDescricao = p == null ? null : p.Descricao,
+                                  IdCliente = c == null ? (int?)null : c.IdCliente,
+                                  CNome = c == null ? null : (c.Nome != "" ? c.Nome : c.Fantasia),
                                   i.Quantidade,
                                   i.PrecoUnitario
                               }).ToListAsync(ct);
@@ -36,8 +46,10 @@ namespace GrupoTecnofix_Api.Data.Repositories
             {
                 Ano = r.DataEmissao.Year,
                 IdProduto = r.IdProduto,
-                Codigo = r.CodigoProduto ?? "",
-                Descricao = r.DescricaoProduto ?? "",
+                IdCliente = r.IdCliente ?? 0,
+                Cliente = r.CNome ?? "",
+                Codigo = !string.IsNullOrWhiteSpace(r.CodigoProduto) ? r.CodigoProduto : r.PCodigo ?? "",
+                Descricao = !string.IsNullOrWhiteSpace(r.DescricaoProduto) ? r.DescricaoProduto : r.PDescricao ?? "",
                 Quantidade = r.Quantidade,
                 Valor = r.Quantidade * r.PrecoUnitario
             }).ToList();
