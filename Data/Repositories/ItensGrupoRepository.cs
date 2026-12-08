@@ -16,8 +16,20 @@ namespace GrupoTecnofix_Api.Data.Repositories
 
         public ItensGrupoRepository(AppDbContext db) => _db = db;
 
-        private sealed record LinhaVenda(int IdProduto, string Codigo, string Descricao, long IdNotaFiscal, long NumeroNota,
-            DateOnly DataEmissao, int? IdDestinatario, decimal Quantidade, decimal Total);
+        // Classe com inicializador (e nao record posicional): o EF Core nao traduz construtor com parametros
+        // quando a projecao e reutilizada em GroupBy.
+        private sealed class LinhaVenda
+        {
+            public int IdProduto { get; set; }
+            public string Codigo { get; set; } = "";
+            public string Descricao { get; set; } = "";
+            public long IdNotaFiscal { get; set; }
+            public long NumeroNota { get; set; }
+            public DateOnly DataEmissao { get; set; }
+            public int? IdDestinatario { get; set; }
+            public decimal Quantidade { get; set; }
+            public decimal Total { get; set; }
+        }
 
         private IQueryable<LinhaVenda> ItensVenda(ItensGrupoFiltroDto f)
         {
@@ -39,8 +51,12 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     join cf in _db.Cfops.AsNoTracking() on n.IdNaturezaOperacao equals cf.IdCfop
                     join p in _db.Produtos.AsNoTracking() on i.IdProduto equals p.IdProduto
                     where cf.Venda == "S"
-                    select new LinhaVenda(p.IdProduto, p.Codigo, p.Descricao, n.IdNotaFiscal, n.NumeroNota, n.DataEmissao,
-                        n.IdDestinatario, i.Quantidade, i.ValorProduto - i.ValorDesconto);
+                    select new LinhaVenda
+                    {
+                        IdProduto = p.IdProduto, Codigo = p.Codigo, Descricao = p.Descricao,
+                        IdNotaFiscal = n.IdNotaFiscal, NumeroNota = n.NumeroNota, DataEmissao = n.DataEmissao,
+                        IdDestinatario = n.IdDestinatario, Quantidade = i.Quantidade, Total = i.ValorProduto - i.ValorDesconto
+                    };
             return q;
         }
 
