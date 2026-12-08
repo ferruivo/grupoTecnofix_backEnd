@@ -14,7 +14,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
         public static IQueryable<NotaFiscal> NotasSaida(AppDbContext db, DateTime? inicio, DateTime? fim, bool somenteVendas)
         {
             var notas = db.NotaFiscals.AsNoTracking()
-                .Where(n => n.Status == "AUTORIZADA" && n.TipoMovimento == "SAIDA");
+                .Where(n => n.Status == "AUTORIZADA" && (n.TipoMovimento == "SAIDA" || n.TipoMovimento == "S"));
 
             if (inicio.HasValue)
             {

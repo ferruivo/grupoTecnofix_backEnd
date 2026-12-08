@@ -26,7 +26,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
         public async Task<List<DevolucaoComprasItemDto>> GetItensAsync(DevolucaoComprasFiltroDto f, CancellationToken ct)
         {
             var notas = _db.NotaFiscals.AsNoTracking()
-                .Where(n => n.Status == "AUTORIZADA" && n.TipoMovimento == "SAIDA"
+                .Where(n => n.Status == "AUTORIZADA" && (n.TipoMovimento == "SAIDA" || n.TipoMovimento == "S")
                     && n.TipoDestinatario == "F");
 
             if (f.DataInicio.HasValue) { var ini = DateOnly.FromDateTime(f.DataInicio.Value); notas = notas.Where(n => n.DataEmissao >= ini); }

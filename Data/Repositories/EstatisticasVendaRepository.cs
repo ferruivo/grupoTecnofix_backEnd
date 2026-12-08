@@ -21,7 +21,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
         public async Task<List<EstatisticaNotaDto>> GetNotasVendaAsync(DateTime? dataInicio, DateTime? dataFim, int? idVendedor, CancellationToken ct)
         {
             var notas = _db.NotaFiscals.AsNoTracking()
-                .Where(n => n.Status == "AUTORIZADA" && n.TipoMovimento == "SAIDA"
+                .Where(n => n.Status == "AUTORIZADA" && (n.TipoMovimento == "SAIDA" || n.TipoMovimento == "S")
                     && (n.TipoDestinatario == null || n.TipoDestinatario == "" || n.TipoDestinatario == "C" || n.TipoDestinatario == "CLIENTE"));
 
             if (dataInicio.HasValue)

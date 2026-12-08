@@ -104,9 +104,9 @@ namespace GrupoTecnofix_Api.Data.Repositories
                     join p in _db.Produtos.AsNoTracking() on i.IdProduto equals p.IdProduto
                     join cf in _db.Cfops.AsNoTracking() on n.IdNaturezaOperacao equals cf.IdCfop into cfj
                     from cf in cfj.DefaultIfEmpty()
-                    let venda = n.TipoMovimento == "ENTRADA"
+                    let venda = (n.TipoMovimento == "ENTRADA" || n.TipoMovimento == "E")
                                 && (n.TipoDestinatario == null || n.TipoDestinatario == "" || n.TipoDestinatario == "C" || n.TipoDestinatario == "CLIENTE")
-                    let compra = n.TipoMovimento == "SAIDA" && n.TipoDestinatario == "F"
+                    let compra = (n.TipoMovimento == "SAIDA" || n.TipoMovimento == "S") && n.TipoDestinatario == "F"
                     where (venda || compra)
                           && (n.Finalidade == 4 || (cf != null && cf.Devolucao == "S") || (i.Cfop != null && CfopsDevolucao.Contains(i.Cfop)))
                     select new { i, n, p, venda };
