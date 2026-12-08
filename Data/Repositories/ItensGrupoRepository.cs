@@ -22,7 +22,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
         private IQueryable<LinhaVenda> ItensVenda(ItensGrupoFiltroDto f)
         {
             var notas = _db.NotaFiscals.AsNoTracking()
-                .Where(n => n.Status == "AUTORIZADA" && n.TipoMovimento == "SAIDA");
+                .Where(n => n.Status == "AUTORIZADA" && (n.TipoMovimento == "SAIDA" || n.TipoMovimento == "S"));
             if (f.DataInicio.HasValue)
             {
                 var ini = DateOnly.FromDateTime(f.DataInicio.Value);

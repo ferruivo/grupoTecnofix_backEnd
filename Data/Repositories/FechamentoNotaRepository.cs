@@ -18,7 +18,7 @@ namespace GrupoTecnofix_Api.Data.Repositories
         public async Task<List<FechamentoNotaItemDto>> GetNotasAsync(FechamentoNotaFiltroDto f, CancellationToken ct)
         {
             var notas = _db.NotaFiscals.AsNoTracking()
-                .Where(n => n.Status == "AUTORIZADA" && n.TipoMovimento == "SAIDA");
+                .Where(n => n.Status == "AUTORIZADA" && (n.TipoMovimento == "SAIDA" || n.TipoMovimento == "S"));
 
             if (f.DataInicio.HasValue)
             {

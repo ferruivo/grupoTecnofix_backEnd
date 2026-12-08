@@ -32,7 +32,7 @@ namespace GrupoTecnofix_Api.BLL.Financeiro
             var cfop = await _repo.GetCfopAsync(nota.IdNaturezaOperacao, ct);
             // Natureza ausente: so bloqueia NF de saida (candidata a venda, cuja cobranca depende do Cfop);
             // as demais seguem como antes (sem cobr).
-            if (cfop is null && string.Equals(nota.TipoMovimento?.Trim(), "SAIDA", StringComparison.OrdinalIgnoreCase))
+            if (cfop is null && (string.Equals(nota.TipoMovimento?.Trim(), "SAIDA", StringComparison.OrdinalIgnoreCase) || string.Equals(nota.TipoMovimento?.Trim(), "S", StringComparison.OrdinalIgnoreCase)))
                 throw new BadRequestException("Natureza de operação da NF não encontrada.");
 
             IReadOnlyList<ParcelaCalculada>? parcelas = null;
